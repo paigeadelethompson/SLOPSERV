@@ -136,6 +136,47 @@ Implemented: `; <prompt>`, `;;help`, `;;status`, `;;stop`, `;;list_models`,
 
 See [AGENTS.md](AGENTS.md) for the module map and data flow.
 
+### LangChain
+
+- `langchain-ollama.ChatOllama` is the model interface. The catalog and factory
+  in `harness/models.py` set the model name, base URL, context window, output
+  reserve, temperature, and reasoning support.
+- Conversation data uses LangChain message types (`HumanMessage`, `AIMessage`,
+  `ToolMessage`, `SystemMessage`) rather than ad-hoc dictionaries.
+- Tools are LangChain `BaseTool` objects (`sandbox_exec` and the browser tools),
+  bound with `bind_tools()` only when the selected model advertises tool support.
+- Summarization is a plain chat-model call with structured prompt templates from
+  `harness/prompts.py`.
+- Tests use LangChain fake chat models, so the graph is exercised without a live
+  Ollama server.
+
+### LangGraph
+
+- `harness/graph.py` builds a `StateGraph` over the `AgentState` typed state.
+- Nodes are `prepare`, `compact`, `agent`, `tools`, and `finalize`, with
+  conditional edges for compaction and the tool loop. `ToolNode` executes model
+  tool calls.
+- `messages` uses LangGraph's `add_messages` reducer, so each turn appends to the
+  checkpointed conversation instead of replacing it.
+- `SopelCheckpointSaver` is a `BaseCheckpointSaver` backed by Sopel's existing
+  SQL database. The LangGraph `thread_id` is the session id, so a session can
+  resume across bot restarts.
+- The runner streams LangGraph `messages` and `updates` events: reasoning and
+  tool breadcrumbs go to IRC live, while the final answer is buffered and
+  rendered once. Per-session queues, cancellation, and status snapshots live in
+  `harness/runner.py` and `harness/executor.py`.
+
+### LangSmith
+
+- LangSmith is optional observability, not bot storage. It is configured with
+  the standard `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, and `LANGSMITH_PROJECT`
+  environment variables.
+- LangChain and LangGraph runs are traced automatically. The executor adds a
+  run name, tags, and metadata: session id, network, channel, nick, model, and
+  turn id.
+- Trace metadata deliberately excludes message text and secrets. Bot state
+  remains in Sopel's database whether tracing is enabled or not.
+
 ## Permissions
 
 - `;;reset_sandbox`: bot owner or admin only.
