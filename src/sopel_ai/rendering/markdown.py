@@ -4,9 +4,24 @@ from __future__ import annotations
 
 import html
 from dataclasses import dataclass, field
+from typing import Any
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
+from pygments import lex
+from pygments.lexers import get_lexer_by_name
+from pygments.token import (
+    Comment,
+    Error,
+    Generic,
+    Keyword,
+    Name,
+    Number,
+    Operator,
+    String,
+    Text,
+)
+from pygments.util import ClassNotFound
 
 from sopel_ai.rendering.irc import IrcStyle, apply_style, merge_styles, sanitize
 from sopel_ai.rendering.split import utf8_prefix
@@ -47,6 +62,64 @@ def _heading_style(level: int) -> IrcStyle:
     if level == 1:
         return IrcStyle(bold=True, underline=True)
     return IrcStyle(bold=True)
+
+
+def _lexer_for(language: str) -> Any | None:
+    name = language.strip().split(maxsplit=1)[0] if language.strip() else ""
+    if not name:
+        return None
+    try:
+        return get_lexer_by_name(name, stripnl=False, ensurenl=False)
+    except ClassNotFound:
+        return None
+
+
+def _style_for_token(token_type: Any) -> IrcStyle:
+    base = IrcStyle(monospace=True)
+    if token_type in Comment:
+        return merge_styles(base, IrcStyle(fg=8, italics=True))
+    if token_type in Keyword:
+        return merge_styles(base, IrcStyle(fg=13, bold=True))
+    if token_type in String:
+        return merge_styles(base, IrcStyle(fg=10))
+    if token_type in Number:
+        return merge_styles(base, IrcStyle(fg=7))
+    if token_type in Name.Function:
+        return merge_styles(base, IrcStyle(fg=12))
+    if token_type in Name.Class:
+        return merge_styles(base, IrcStyle(fg=11, bold=True))
+    if token_type in Name.Builtin:
+        return merge_styles(base, IrcStyle(fg=6))
+    if token_type in Operator:
+        return merge_styles(base, IrcStyle(fg=14))
+    if token_type in Error:
+        return merge_styles(base, IrcStyle(fg=4, bold=True))
+    if token_type in Generic.Heading or token_type in Generic.Subheading:
+        return merge_styles(base, IrcStyle(fg=15, bold=True, underline=True))
+    if token_type in Generic.Inserted:
+        return merge_styles(base, IrcStyle(fg=10))
+    if token_type in Generic.Deleted:
+        return merge_styles(base, IrcStyle(fg=4))
+    if token_type in Text:
+        return merge_styles(base, IrcStyle(fg=14))
+    return merge_styles(base, IrcStyle(fg=14))
+
+
+def _highlight_lines(content: str, language: str) -> list[list[tuple[IrcStyle, str]]]:
+    lexer = _lexer_for(language)
+    tokens = lex(content, lexer) if lexer is not None else [(Text, content)]
+    lines: list[list[tuple[IrcStyle, str]]] = [[]]
+    for token_type, value in tokens:
+        style = _style_for_token(token_type)
+        parts = value.split("\n")
+        for index, part in enumerate(parts):
+            if part:
+                lines[-1].append((style, part))
+            if index < len(parts) - 1:
+                lines.append([])
+    if len(lines) > 1 and not lines[-1]:
+        lines.pop()
+    return lines
 
 
 class _MarkdownRenderer:
@@ -174,14 +247,17 @@ class _MarkdownRenderer:
     def _current_style_with(self, extra: IrcStyle) -> IrcStyle:
         return merge_styles(self._current_style(), extra)
 
-    def _code_block(self, content: str) -> None:
-        style = IrcStyle(fg=12, monospace=True)
+    def _code_block(self, content: str, language: str = "") -> None:
         prefix = f"{self._base_prefix()}│ "
         continuation = f"{self._continuation_prefix()}│ "
-        for line in content.rstrip("\n").split("\n"):
+        for segments in _highlight_lines(content, language):
             self._pending_prefix = prefix
             self._continuation = continuation
-            self._write(line if line else " ", style)
+            if not segments:
+                self._write(" ", IrcStyle(fg=14, monospace=True))
+            else:
+                for style, part in segments:
+                    self._write(part, style)
             self._flush_line()
         self._pending_prefix = ""
         self._continuation = ""
@@ -227,7 +303,9 @@ class _MarkdownRenderer:
         elif kind == "blockquote_close":
             self._end_block()
             self._quote_depth = max(0, self._quote_depth - 1)
-        elif kind in {"fence", "code_block"}:
+        elif kind == "fence":
+            self._code_block(token.content, token.info)
+        elif kind == "code_block":
             self._code_block(token.content)
         elif kind == "hr":
             self._begin_block()

@@ -64,6 +64,29 @@ def test_markdown_code_block() -> None:
     assert any("\x11" in line for line in output)
 
 
+def test_code_block_uses_language_highlighting() -> None:
+    output = render_markdown("```python\ndef hello():\n    return 1\n```")
+    text = "\n".join(output)
+
+    assert "\x0313" in text  # keyword
+    assert "\x0312" in text  # function name
+    assert "\x0307" in text  # number
+
+
+def test_code_block_unknown_language_falls_back() -> None:
+    output = render_markdown("```not-a-language\nx = 1\n```")
+
+    assert visible(output) == ["│ x = 1"]
+
+
+def test_code_block_preserves_blank_lines() -> None:
+    output = render_markdown("```\na\n\nb\n```")
+    lines = visible(output)
+
+    assert len(lines) == 3
+    assert lines[1].strip() == "│"
+
+
 def test_markdown_strikethrough() -> None:
     output = render_markdown("~~gone~~")
     assert any("\x1e" in line for line in output)

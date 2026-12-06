@@ -14,6 +14,7 @@ dependencies = [
     "markdown-it-py>=4.3,<5",
     "pydantic>=2.12,<3",
     "pydantic-settings>=2.16,<3",
+    "pygments>=2.21,<3",
     "restrictedpython>=9.0,<10",
     "selenium>=4.54,<5",
     "sopel>=8.0,<9",
@@ -64,6 +65,10 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["ircstyle", "ircstyle.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pygments", "pygments.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
