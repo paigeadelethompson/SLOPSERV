@@ -1,0 +1,19 @@
+[core]
+nick = SopelAI
+host = irc.example.net
+port = 6697
+use_ssl = true
+owner = admin
+
+# Load only the AI plugin (coretasks is always loaded by Sopel).
+enable = ai
+
+# Allow a 96-line burst, refilling at 56 lines per second.
+flood_burst_lines = 96
+flood_refill_rate = 56
+
+[ai]
+provider = ollama
+ollama_base_url = http://127.0.0.1:11434
+default_model =
+browser_engine = firefox

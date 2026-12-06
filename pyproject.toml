@@ -1,0 +1,79 @@
+[project]
+name = "sopel-ai"
+version = "0.1.0"
+description = "An AI agent harness for Sopel IRC bots."
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "httpx>=0.28,<1",
+    "ircstyle>=0.1.5,<0.2",
+    "langchain>=1.5,<2",
+    "langchain-ollama>=1.2,<2",
+    "langgraph>=1.2,<2",
+    "langsmith>=0.16,<1",
+    "markdown-it-py>=4.3,<5",
+    "pydantic>=2.12,<3",
+    "pydantic-settings>=2.16,<3",
+    "restrictedpython>=9.0,<10",
+    "selenium>=4.54,<5",
+    "sopel>=8.0,<9",
+]
+
+[project.entry-points."sopel.plugins"]
+ai = "sopel_ai.plugin"
+
+[tool.poetry]
+packages = [{ include = "sopel_ai", from = "src" }]
+
+[tool.poetry.group.test.dependencies]
+pytest = ">=8.3"
+pytest-cov = ">=6.0"
+
+[tool.poetry.group.lint]
+optional = true
+
+[tool.poetry.group.lint.dependencies]
+mypy = ">=1.14,<2"
+ruff = ">=0.9"
+
+[build-system]
+requires = ["poetry-core>=2.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["sqlalchemy", "sqlalchemy.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["sopel", "sopel.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["ircstyle", "ircstyle.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["sopel_ai.plugin"]
+disable_error_code = ["untyped-decorator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "browser: requires a real browser and WebDriver",
+    "online: requires a network service",
+]

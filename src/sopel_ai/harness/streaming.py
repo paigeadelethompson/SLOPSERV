@@ -1,0 +1,101 @@
+"""Consume LangGraph stream events and emit IRC progress."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from langchain_core.messages import AIMessage, BaseMessage
+
+from sopel_ai.harness.reasoning import split_reasoning
+from sopel_ai.harness.runner import OutputSink, TurnStatus
+from sopel_ai.rendering.reasoning import ReasoningBuffer, render_tool_breadcrumb
+
+
+@dataclass(frozen=True)
+class StreamResult:
+    """What the stream produced besides live progress."""
+
+    visible: str = ""
+    tool_calls: tuple[str, ...] = ()
+
+
+class AgentStream:
+    """Translate LangGraph message/update events into IRC lines."""
+
+    def __init__(
+        self,
+        output: OutputSink,
+        *,
+        reasoning: ReasoningBuffer,
+        status: TurnStatus,
+        max_bytes: int = 400,
+    ) -> None:
+        self._output = output
+        self._reasoning = reasoning
+        self._status = status
+        self._max_bytes = max_bytes
+        self._visible: list[str] = []
+        self._tool_calls: list[str] = []
+
+    def consume(self, event: Any) -> None:
+        if not isinstance(event, tuple) or len(event) != 2:
+            return
+        mode, data = event
+        if mode == "messages":
+            self._messages(data)
+        elif mode == "updates":
+            self._updates(data)
+
+    def finish(self) -> StreamResult:
+        for line in self._reasoning.flush(force=True):
+            self._output.say(line)
+        return StreamResult(
+            visible="".join(self._visible),
+            tool_calls=tuple(self._tool_calls),
+        )
+
+    def _messages(self, data: Any) -> None:
+        if not isinstance(data, tuple) or len(data) != 2:
+            return
+        chunk, metadata = data
+        if not isinstance(chunk, BaseMessage):
+            return
+        if isinstance(metadata, dict):
+            node = metadata.get("langgraph_node")
+            if isinstance(node, str):
+                self._status.node = node
+
+        split = split_reasoning(chunk)
+        if split.reasoning:
+            for line in self._reasoning.add(split.reasoning):
+                self._output.say(line)
+        if split.visible:
+            self._visible.append(split.visible)
+
+    def _updates(self, data: Any) -> None:
+        if not isinstance(data, dict):
+            return
+        for node, update in data.items():
+            self._status.node = str(node)
+            if not isinstance(update, dict):
+                continue
+            messages = update.get("messages")
+            if not isinstance(messages, list):
+                continue
+            for message in messages:
+                if not isinstance(message, AIMessage):
+                    continue
+                for call in message.tool_calls:
+                    name = str(call.get("name") or "tool")
+                    args = call.get("args") or {}
+                    detail = json.dumps(args, ensure_ascii=False, default=str)
+                    for line in render_tool_breadcrumb(
+                        name, detail[:60], max_bytes=self._max_bytes
+                    ):
+                        self._output.say(line)
+                    self._tool_calls.append(name)
+                    self._status.tool = name
+            if node == "tools":
+                self._status.tool = None

@@ -1,0 +1,87 @@
+"""Agent graph tests with fake chat models."""
+
+from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from langchain_core.messages import AIMessage, HumanMessage
+from sqlalchemy.engine import Engine
+
+from sopel_ai.config import Settings
+from sopel_ai.db.migrations import ensure_schema
+from sopel_ai.db.repositories import SessionRepository
+from sopel_ai.harness.checkpointer import SopelCheckpointSaver
+from sopel_ai.harness.graph import GraphDependencies, build_graph
+
+
+class FakeModelProvider:
+    def __init__(self, model: FakeListChatModel) -> None:
+        self.model = model
+
+    def get(self, reference: str) -> FakeListChatModel:
+        return self.model
+
+
+def _run(
+    engine: Engine,
+    responses: list[str],
+    messages: list[HumanMessage],
+    *,
+    context_limit: int = 8192,
+    settings: Settings | None = None,
+) -> tuple[dict[str, object], SessionRepository, str]:
+    ensure_schema(engine)
+    sessions = SessionRepository(engine)
+    session = sessions.create(network="net", owner_nick="alice", name="main")
+    dependencies = GraphDependencies(
+        settings=settings or Settings(),
+        models=FakeModelProvider(FakeListChatModel(responses=responses)),  # type: ignore[arg-type]
+        sessions=sessions,
+    )
+    graph = build_graph(dependencies, SopelCheckpointSaver(engine))
+    result = graph.invoke(
+        {
+            "messages": messages,
+            "session_id": session.id,
+            "network": "net",
+            "channel": "#chan",
+            "nick": "alice",
+            "model": "fake",
+            "turn_id": "turn-1",
+            "system_prompt": "You are helpful.",
+            "context_limit": context_limit,
+            "context_tokens": 0,
+            "tools_enabled": False,
+        },
+        {"configurable": {"thread_id": session.id}},
+    )
+    return result, sessions, session.id
+
+
+def test_graph_answers_and_updates_session(engine: Engine) -> None:
+    result, sessions, session_id = _run(
+        engine,
+        ["Hello from the model"],
+        [HumanMessage(content="hello there")],
+    )
+
+    last = result["messages"][-1]  # type: ignore[index]
+    assert isinstance(last, AIMessage)
+    assert last.content == "Hello from the model"
+    session = sessions.get(session_id)
+    assert session is not None
+    assert session.title == "hello there"
+
+
+def test_graph_compacts_before_answering(engine: Engine) -> None:
+    result, sessions, session_id = _run(
+        engine,
+        ["short summary", "answer after summary"],
+        [HumanMessage(content="x" * 400) for _ in range(5)],
+        context_limit=100,
+        settings=Settings(summary_keep_messages=2),
+    )
+
+    last = result["messages"][-1]  # type: ignore[index]
+    assert isinstance(last, AIMessage)
+    assert last.content == "answer after summary"
+    session = sessions.get(session_id)
+    assert session is not None
+    assert session.summary == "short summary"

@@ -1,0 +1,153 @@
+# sopel-ai
+
+An AI agent harness for Sopel IRC bots.
+
+> Status: early scaffold. See [TODO.md](TODO.md) for the build plan.
+
+## What it is
+
+A Sopel plugin that turns an IRC channel into a persistent AI workspace:
+
+- per-user chat sessions that can be shared by nick
+- a persistent RestrictedPython sandbox per channel
+- Selenium browser tools
+- Ollama-backed chat through LangChain, orchestrated with LangGraph
+- Markdown rendered for IRC with `markdown-it-py` and `ircstyle`
+- gray, throttled reasoning output
+
+## Requirements
+
+- Python 3.12 or 3.13
+- Poetry 2.x
+- A Sopel 8 configuration
+- An Ollama server (URL is configurable)
+- Firefox or Chromium plus a matching WebDriver for browser tools
+
+## Install
+
+```bash
+poetry install
+```
+
+The package exposes the `sopel.plugins` entry point `ai`, so Sopel can load it
+once the project is installed in the same environment.
+
+## Configure
+
+Configuration lives in the `[ai]` section of Sopel's config file. Every
+option can be overridden with `SOPEL_AI_<OPTION>` (for example,
+`SOPEL_AI_OLLAMA_BASE_URL`). LangSmith uses the standard `LANGSMITH_*`
+variables. Precedence is environment, then `[ai]`, then defaults.
+
+A starting config is in [`default.cfg.example`](default.cfg.example): it
+enables only the `ai` plugin and sets a 96-line flood burst with a 56
+lines/second refill rate.
+
+```ini
+[ai]
+ollama_base_url = http://127.0.0.1:11434
+default_model = qwen2.5-coder:7b
+browser_engine = firefox
+```
+
+### Model and prompt
+
+| Option | Default | Purpose |
+|---|---|---|
+| `provider` | `ollama` | Model backend. Only Ollama is supported. |
+| `ollama_base_url` | `http://127.0.0.1:11434` | Ollama server URL. |
+| `default_model` | empty | Model used when a session has none selected. |
+| `system_prompt_file` | empty | Optional file with the base system prompt. |
+| `prompt_prefix` | `;` | Prefix for chat prompts. |
+| `command_prefix` | `;;` | Prefix for bot commands. |
+
+### Rendering and reasoning
+
+| Option | Default | Purpose |
+|---|---|---|
+| `show_reasoning` | `true` | Display model reasoning. |
+| `reasoning_color` | `14` | IRC color for reasoning (gray by default). |
+| `reasoning_prefix` | `∴` | Prefix for reasoning lines. |
+| `reasoning_flush_interval` | `1.5` | Seconds between reasoning flushes. |
+| `reasoning_max_lines` | `20` | Maximum reasoning lines per turn. |
+| `max_reply_bytes` | `0` | Reply byte limit; `0` uses the network's `LINELEN`. |
+
+### Context management
+
+| Option | Default | Purpose |
+|---|---|---|
+| `auto_summary_threshold` | `0.8` | Fraction of the model context that triggers summarization. |
+| `summary_keep_messages` | `12` | Recent messages kept after summarization. |
+| `summary_target_tokens` | `2048` | Target size of the generated summary. |
+| `max_context_override` | `0` | Optional context cap; `0` uses the selected model's context length. |
+| `context_reserve_tokens` | `1024` | Tokens reserved for the model's response. |
+
+### Runtime limits
+
+| Option | Default | Purpose |
+|---|---|---|
+| `request_timeout` | `120` | Model request timeout in seconds. |
+| `max_tool_iterations` | `12` | Maximum tool loops per turn. |
+| `turn_queue_depth` | `4` | Queued prompts per session. |
+| `tool_output_max_chars` | `6000` | Tool output truncation limit. |
+
+### Sandbox
+
+| Option | Default | Purpose |
+|---|---|---|
+| `sandbox_enabled` | `true` | Enable the RestrictedPython sandbox. |
+| `sandbox_timeout` | `30` | Wall-clock limit per execution. |
+| `sandbox_memory_mb` | `512` | Address-space limit for the sandbox process. |
+| `sandbox_max_processes` | `4` | Maximum live per-channel sandboxes. |
+| `sandbox_idle_timeout` | `1800` | Seconds before an idle sandbox is reaped; `0` disables. |
+| `sandbox_audit_retention_days` | `30` | Days to keep sandbox audit rows; `0` keeps them indefinitely. |
+
+### Browser
+
+| Option | Default | Purpose |
+|---|---|---|
+| `browser_enabled` | `true` | Enable Selenium tools. |
+| `browser_engine` | `firefox` | `firefox` or `chromium`. |
+| `browser_binary` | empty | Optional browser binary path. |
+| `browser_driver` | empty | Optional WebDriver executable path. |
+| `browser_block_private` | `true` | Refuse browser URLs that resolve to private/loopback addresses. |
+| `browser_headless` | `true` | Run the browser headless. |
+| `browser_timeout` | `30` | Page-operation timeout in seconds. |
+| `browser_max_sessions` | `2` | Maximum concurrent browser workers. |
+| `browser_idle_timeout` | `900` | Seconds before an idle browser is closed; `0` disables. |
+
+### Access
+
+| Option | Default | Purpose |
+|---|---|---|
+| `allowed_nicks` | empty | Optional allowlist for users who may drive the bot; empty allows everyone. |
+
+See [AGENTS.md](AGENTS.md) for the locked product constraints.
+
+
+## Commands
+
+Implemented: `; <prompt>`, `;;help`, `;;status`, `;;stop`, `;;list_models`,
+`;;use_model`, `;;summarize`, `;;reset_sandbox`, `;;new_session`,
+`;;list_sessions`, `;;use_session`, `;;delete_session`, `;;share_session`,
+`;;unshare_session`, `;;rename_session`, `;;session_info`.
+
+## Architecture
+
+See [AGENTS.md](AGENTS.md) for the module map and data flow.
+
+## Permissions
+
+- `;;reset_sandbox`: bot owner or admin only.
+- `;;delete_session`, `;;share_session`, `;;unshare_session`,
+  `;;rename_session`: session owner only.
+- `;;stop`: stops the running turn in the invoker's active session.
+- Shared sessions are editable by everyone they are shared with.
+- The sandbox is channel-wide: any session used in a channel shares that
+  channel's namespace, background tasks, and event hooks.
+
+## Security
+
+RestrictedPython is a policy layer, not a security boundary. Sandboxed code
+runs in a separate process with resource limits and an audit hook, but the bot
+should still run as an unprivileged user. See [AGENTS.md](AGENTS.md).

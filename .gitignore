@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# Selenium / browser profiles
+.browser/
+geckodriver.log
+chromedriver.log
+
+# OS
+.DS_Store
+*.core

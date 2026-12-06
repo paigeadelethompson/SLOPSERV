@@ -1,0 +1,149 @@
+"""Markdown, styling, and splitting tests."""
+
+import ircstyle
+import pytest
+
+from sopel_ai.rendering.irc import IrcStyle, apply_style, sanitize
+from sopel_ai.rendering.markdown import (
+    render_markdown,
+    render_plain,
+    render_reasoning,
+)
+from sopel_ai.rendering.reasoning import ReasoningBuffer, render_tool_breadcrumb
+
+
+def visible(lines: list[str]) -> list[str]:
+    return [ircstyle.unstyle(line).replace("\x11", "").replace("\x1e", "") for line in lines]
+
+
+def test_sanitize_removes_control_codes_and_color_arguments() -> None:
+    assert sanitize("a\x0304b\x02c\x0fd\r\ne\tf") == "abcd\ne    f"
+    assert sanitize("\x04ff0000red\x0f") == "red"
+
+
+def test_apply_style_plain_and_gray() -> None:
+    assert apply_style("hello", IrcStyle()) == "hello"
+
+    styled = apply_style("hello", IrcStyle(fg=14, italics=True))
+    assert styled.startswith("\x0314")
+    assert "\x1d" in styled
+    assert styled.endswith("\x0f")
+    assert ircstyle.unstyle(styled) == "hello"
+
+
+def test_markdown_inline_and_blocks() -> None:
+    output = render_markdown(
+        "# Title\n\n**bold** and *italic* and `code`\n\n- one\n- two\n\n> quote"
+    )
+    text = "\n".join(visible(output))
+
+    assert "# Title" in text
+    assert "bold and italic and code" in text
+    assert "• one" in text
+    assert "• two" in text
+    assert "> quote" in text
+    assert "\x02bold\x0f" in "\n".join(output)
+    assert "\x1ditalic\x0f" in "\n".join(output)
+    assert "\x11" in "\n".join(output)
+
+
+def test_markdown_table_and_link() -> None:
+    output = render_markdown("| a | b |\n|---|---|\n| 1 | 2 |\n\n[docs](https://example.com)")
+    text = "\n".join(visible(output))
+
+    assert "a │ b" in text
+    assert "1 │ 2" in text
+    assert "docs (https://example.com)" in text
+
+
+def test_markdown_code_block() -> None:
+    output = render_markdown("```python\nprint(1)\n```")
+    text = "\n".join(visible(output))
+
+    assert "│ print(1)" in text
+    assert any("\x11" in line for line in output)
+
+
+def test_markdown_strikethrough() -> None:
+    output = render_markdown("~~gone~~")
+    assert any("\x1e" in line for line in output)
+    assert visible(output) == ["gone"]
+
+
+def test_reasoning_is_gray_italic() -> None:
+    output = render_reasoning("thinking\nmore thinking", color=14)
+
+    assert len(output) == 2
+    assert all(line.startswith("\x0314") for line in output)
+    assert all("\x1d" in line for line in output)
+    assert visible(output) == ["∴ thinking", "∴ more thinking"]
+
+
+def test_plain_text_injection_is_removed() -> None:
+    assert render_plain("\x0304red\x0f\nnext") == ["red", "next"]
+
+
+def test_long_plain_text_splits_on_words_within_limit() -> None:
+    text = "word " * 100
+    output = render_plain(text, max_bytes=80)
+
+    assert len(output) > 1
+    assert all(len(line.encode("utf-8")) <= 80 for line in output)
+    assert " ".join(output).split() == text.split()
+
+
+def test_multibyte_text_is_never_split_mid_character() -> None:
+    text = "你好世界" * 50
+    output = render_plain(text, max_bytes=20)
+
+    assert len(output) > 1
+    assert all(len(line.encode("utf-8")) <= 20 for line in output)
+    assert "".join(output) == text
+
+
+def test_styled_long_text_respects_byte_limit() -> None:
+    text = ("word " * 100).strip()
+    output = render_markdown(f"**{text}**", max_bytes=80)
+
+    assert len(output) > 1
+    assert all(len(line.encode("utf-8")) <= 80 for line in output)
+    assert all(line.endswith("\x0f") for line in output)
+
+
+def test_empty_input_and_tiny_limit() -> None:
+    assert render_markdown("") == []
+    assert render_plain("") == []
+    assert render_reasoning("") == []
+
+    with pytest.raises(ValueError):
+        render_plain("hello", max_bytes=8)
+
+
+def test_reasoning_buffer_throttles_and_caps() -> None:
+    buffer = ReasoningBuffer(flush_interval=1.0, max_lines=2, _clock=lambda: 0.0)
+
+    first = buffer.add("one", now=0.0)
+    assert len(first) == 1
+    assert buffer.add("two", now=0.5) == []
+
+    second = buffer.add("two", now=1.0)
+    assert len(second) == 1
+    assert buffer.add("three", now=2.0) == []
+
+
+def test_reasoning_buffer_force_flush_and_reset() -> None:
+    buffer = ReasoningBuffer(flush_interval=10.0, _clock=lambda: 0.0)
+    assert len(buffer.add("one", now=0.0)) == 1
+    assert buffer.add("two", now=0.1) == []
+    assert len(buffer.flush(now=0.2, force=True)) == 1
+
+    buffer.reset()
+    assert len(buffer.add("again", now=0.3)) == 1
+
+
+def test_tool_breadcrumb_is_gray() -> None:
+    output = render_tool_breadcrumb("sandbox_exec", "python")
+
+    assert len(output) == 1
+    assert output[0].startswith("\x0314")
+    assert visible(output) == ["⚙ sandbox_exec(python)"]
