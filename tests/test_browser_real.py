@@ -1,4 +1,4 @@
-"""Opt-in tests that launch a real browser."""
+"""Real-browser integration tests."""
 
 import shutil
 
@@ -9,18 +9,20 @@ from sopel_ai.browser.worker import BrowserConfig, BrowserPool
 pytestmark = [pytest.mark.browser, pytest.mark.online]
 
 
-def _firefox_ready() -> bool:
-    return bool(shutil.which("firefox") and shutil.which("geckodriver"))
-
-
-@pytest.mark.skipif(not _firefox_ready(), reason="Firefox/geckodriver not installed")
 def test_real_firefox_opens_page() -> None:
+    firefox = shutil.which("firefox")
+    geckodriver = shutil.which("geckodriver")
+    assert firefox, "Firefox is required for the browser test"
+    assert geckodriver, "geckodriver is required for the browser test"
+
     pool = BrowserPool(
         BrowserConfig(
             engine="firefox",
             headless=True,
             timeout=20,
             block_private=False,
+            binary_path=firefox,
+            driver_path=geckodriver,
         )
     )
     try:

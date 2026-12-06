@@ -66,6 +66,18 @@ def _clean_text(text: str) -> str:
     return text.strip()
 
 
+_FIREFOX_PREFS: dict[str, str | int | bool] = {
+    "app.update.auto": False,
+    "app.update.enabled": False,
+    "browser.shell.checkDefaultBrowser": False,
+    "browser.startup.page": 0,
+    "datareporting.policy.dataSubmissionEnabled": False,
+    "network.captive-portal-service.enabled": False,
+    "network.connectivity-service.enabled": False,
+    "toolkit.telemetry.enabled": False,
+}
+
+
 def _create_driver(config: BrowserConfig) -> Any:
     from selenium import webdriver
     from selenium.webdriver.chrome.options import Options as ChromeOptions
@@ -79,6 +91,8 @@ def _create_driver(config: BrowserConfig) -> Any:
             firefox_options.add_argument("-headless")
         if config.binary_path:
             firefox_options.binary_location = config.binary_path
+        for key, value in _FIREFOX_PREFS.items():
+            firefox_options.set_preference(key, value)
         firefox_service = (
             FirefoxService(executable_path=config.driver_path)
             if config.driver_path
@@ -234,6 +248,11 @@ class BrowserPool:
         self._clock = clock
         self._lock = threading.Lock()
         self._workers: dict[str, BrowserWorker] = {}
+
+    @property
+    def command_timeout(self) -> float:
+        """Wall-clock budget for one queued browser command."""
+        return max(60.0, self._config.timeout + 30.0)
 
     def sessions(self) -> list[str]:
         with self._lock:
