@@ -15,6 +15,8 @@ from ipaddress import ip_address
 from typing import Any
 from urllib.parse import urlparse
 
+from sopel_ai.browser.index import PageIndex
+
 
 @dataclass(frozen=True)
 class BrowserConfig:
@@ -131,6 +133,7 @@ class BrowserWorker:
         self._factory = driver_factory
         self._max_chars = max_chars
         self._driver: Any = None
+        self.index = PageIndex()
         self._queue: queue.Queue[tuple[str, tuple[Any, ...], Future[Any]] | None] = queue.Queue()
         self._closed = False
         self._last_used = time.monotonic()
@@ -214,6 +217,11 @@ class BrowserWorker:
 
     def _cmd_text(self, selector: str = "") -> str:
         return self._snapshot(selector)
+
+    def _cmd_source(self) -> str:
+        driver = self._driver_or_start()
+        element = driver.find_element("tag name", "body")
+        return f"{driver.title}\n{driver.current_url}\n{element.text}"
 
     def _cmd_click(self, selector: str) -> str:
         driver = self._driver_or_start()

@@ -20,6 +20,7 @@ from sopel_ai.db.repositories import (
     SessionRepository,
 )
 from sopel_ai.harness.checkpointer import SopelCheckpointSaver
+from sopel_ai.harness.embeddings import OllamaEmbedder
 from sopel_ai.harness.executor import AgentExecutor
 from sopel_ai.harness.graph import GraphDependencies, build_graph
 from sopel_ai.harness.models import ChatModelProvider, OllamaModelCatalog
@@ -164,7 +165,14 @@ def build_runtime(*, network: str, settings: Settings, engine: Engine) -> Plugin
         max_chars=settings.tool_output_max_chars,
     )
     if settings.browser_enabled:
-        for browser_tool in make_browser_tools(browsers):
+        embedder = None
+        if settings.embedding_model:
+            embedder = OllamaEmbedder(
+                settings.embedding_model,
+                settings.ollama_base_url,
+                timeout=float(settings.request_timeout),
+            )
+        for browser_tool in make_browser_tools(browsers, embedder):
             tools.register(browser_tool)
     checkpointer = SopelCheckpointSaver(engine)
     graph = build_graph(

@@ -19,6 +19,7 @@ class AISection(StaticSection):  # type: ignore[misc]
 
     provider = ValidatedAttribute("provider", str, default="ollama")
     ollama_base_url = ValidatedAttribute("ollama_base_url", str, default="http://127.0.0.1:11434")
+    embedding_model = ValidatedAttribute("embedding_model", str, default="nomic-embed-text")
     default_model = ValidatedAttribute("default_model", str, default="")
     system_prompt_file = ValidatedAttribute("system_prompt_file", str, default="")
     prompt_prefix = ValidatedAttribute("prompt_prefix", str, default=";")
@@ -68,6 +69,7 @@ class Settings(BaseSettings):
 
     provider: Literal["ollama"] = "ollama"
     ollama_base_url: str = "http://127.0.0.1:11434"
+    embedding_model: str = "nomic-embed-text"
     default_model: str = ""
     system_prompt_file: str = ""
     prompt_prefix: str = ";"

@@ -56,6 +56,7 @@ browser_engine = firefox
 |---|---|---|
 | `provider` | `ollama` | Model backend. Only Ollama is supported. |
 | `ollama_base_url` | `http://127.0.0.1:11434` | Ollama server URL. |
+| `embedding_model` | `nomic-embed-text` | Ollama embedding model for browser page search; pull it first. |
 | `default_model` | empty | Model used when a session has none selected. |
 | `system_prompt_file` | empty | Optional file with the base system prompt. |
 | `prompt_prefix` | `;` | Prefix for chat prompts. |
@@ -114,6 +115,11 @@ browser_engine = firefox
 | `browser_timeout` | `30` | Page-operation timeout in seconds. |
 | `browser_max_sessions` | `2` | Maximum concurrent browser workers. |
 | `browser_idle_timeout` | `900` | Seconds before an idle browser is closed; `0` disables. |
+
+When `embedding_model` is set, `browser_open` also indexes the full page text
+and exposes `browser_search`: the model can semantically search everything
+opened in the session instead of only seeing the truncated snapshot. The index
+is in memory for the life of the browser session; no vector store is used.
 
 ### Access
 

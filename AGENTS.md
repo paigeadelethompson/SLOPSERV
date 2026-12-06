@@ -47,6 +47,7 @@ src/sopel_ai/
     prompts.py
     summarize.py         context compaction
     models.py            Ollama catalog + ChatOllama factory
+    embeddings.py        Ollama embedding backend for semantic search
     reasoning.py         reasoning and token extraction
     checkpointer.py      BaseCheckpointSaver over Sopel DB
     executor.py          turn execution and persistence
@@ -63,6 +64,7 @@ src/sopel_ai/
     pool.py              per-channel sandbox lifecycle
   browser/
     worker.py            Selenium command queue
+    index.py             in-memory semantic page index
   rendering/
     markdown.py          markdown-it-py -> IRC
     irc.py               ircstyle emitter
