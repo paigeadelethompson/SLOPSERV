@@ -2,8 +2,6 @@
 
 An AI agent harness for Sopel IRC bots.
 
-> Status: early scaffold. See [TODO.md](TODO.md) for the build plan.
-
 ![SLOPSERV IRC screenshot](img/Screenshot_20261206_191809.png)
 
 ## What it is
