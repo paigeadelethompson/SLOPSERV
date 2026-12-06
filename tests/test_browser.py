@@ -128,6 +128,34 @@ def test_browser_tools_are_registered() -> None:
     ]
 
 
+class SlowDriver(FakeDriver):
+    def __init__(self) -> None:
+        super().__init__()
+        self.scripts: list[str] = []
+
+    def get(self, url: str) -> None:
+        from selenium.common.exceptions import TimeoutException
+
+        raise TimeoutException("Navigation timed out")
+
+    def execute_script(self, script: str) -> None:
+        self.scripts.append(script)
+
+
+def test_browser_open_recovers_from_page_load_timeout() -> None:
+    driver = SlowDriver()
+    pool = BrowserPool(BrowserConfig(), driver_factory=lambda config: driver)
+    try:
+        page = pool.get("session-1").submit("open", "http://example.com").result(5)
+    finally:
+        pool.close()
+
+    assert "partial content" in page
+    assert "Example" in page
+    assert "body text" in page
+    assert driver.scripts == ["window.stop()"]
+
+
 def test_browser_tool_failure_raises_tool_exception() -> None:
     def broken(config: BrowserConfig) -> Any:
         raise RuntimeError("no driver available")

@@ -1,7 +1,11 @@
 """Agent graph tests with fake chat models."""
 
-from langchain_core.language_models.fake_chat_models import FakeListChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.language_models.fake_chat_models import (
+    FakeListChatModel,
+    FakeMessagesListChatModel,
+)
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import ToolException, tool
 from sqlalchemy.engine import Engine
 
 from sopel_ai.config import Settings
@@ -120,6 +124,62 @@ def test_graph_sends_exact_user_prompt(engine: Engine) -> None:
     humans = [message for message in seen if isinstance(message, HumanMessage)]
     assert humans[-1].content == "what is IQ2_XXS"
     assert all("soft delete" not in str(getattr(m, "content", "")).lower() for m in seen)
+
+
+def test_graph_turns_tool_exception_into_error_message(engine: Engine) -> None:
+    ensure_schema(engine)
+    sessions = SessionRepository(engine)
+    session = sessions.create(network="net", owner_nick="alice", name="main")
+
+    @tool
+    def broken() -> str:
+        """Always fails."""
+        raise ToolException("kaboom")
+
+    class ToolCallingModel(FakeMessagesListChatModel):
+        def bind_tools(self, tools: object, **kwargs: object) -> "ToolCallingModel":
+            return self
+
+    model = ToolCallingModel(
+        responses=[
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "broken", "args": {}, "id": "call-1", "type": "tool_call"}],
+            ),
+            AIMessage(content="recovered"),
+        ]
+    )
+    dependencies = GraphDependencies(
+        settings=Settings(),
+        models=FakeModelProvider(model),  # type: ignore[arg-type]
+        sessions=sessions,
+        tools=[broken],
+    )
+    graph = build_graph(dependencies, SopelCheckpointSaver(engine))
+    result = graph.invoke(
+        {
+            "messages": [HumanMessage(content="try the tool")],
+            "session_id": session.id,
+            "network": "net",
+            "channel": "#chan",
+            "nick": "alice",
+            "model": "fake",
+            "turn_id": "turn-1",
+            "system_prompt": "You are helpful.",
+            "context_limit": 8192,
+            "context_tokens": 0,
+            "tools_enabled": True,
+        },
+        {"configurable": {"thread_id": session.id}},
+    )
+
+    messages = result["messages"]  # type: ignore[index]
+    tool_messages = [message for message in messages if isinstance(message, ToolMessage)]
+    assert tool_messages
+    assert tool_messages[-1].status == "error"
+    assert "kaboom" in str(tool_messages[-1].content)
+    assert isinstance(messages[-1], AIMessage)
+    assert messages[-1].content == "recovered"
 
 
 def test_graph_compacts_before_answering(engine: Engine) -> None:

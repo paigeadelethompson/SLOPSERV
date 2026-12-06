@@ -86,7 +86,9 @@ class ReasoningBuffer:
         if not emit:
             return []
 
-        label = self.prefix if not self._block_started else " " * len(self.prefix)
+        label = self.prefix if self.prefix.endswith(" ") else f"{self.prefix} "
+        if self._block_started:
+            label = " " * len(label)
         remaining = self.max_lines - self._lines_sent
         if remaining <= 0:
             self._exhausted = True

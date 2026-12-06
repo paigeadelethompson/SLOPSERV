@@ -91,6 +91,7 @@ def _create_driver(config: BrowserConfig) -> Any:
             firefox_options.add_argument("-headless")
         if config.binary_path:
             firefox_options.binary_location = config.binary_path
+        firefox_options.page_load_strategy = "eager"
         for key, value in _FIREFOX_PREFS.items():
             firefox_options.set_preference(key, value)
         firefox_service = (
@@ -105,6 +106,7 @@ def _create_driver(config: BrowserConfig) -> Any:
             chrome_options.add_argument("--headless=new")
         if config.binary_path:
             chrome_options.binary_location = config.binary_path
+        chrome_options.page_load_strategy = "eager"
         chrome_service = (
             ChromeService(executable_path=config.driver_path)
             if config.driver_path
@@ -188,18 +190,37 @@ class BrowserWorker:
         body = _truncate(_clean_text(text), self._max_chars)
         return f"{driver.title}\n{driver.current_url}\n{body}"
 
+    def _navigate(self, action: Callable[[], Any]) -> bool:
+        """Run a navigation, keeping the loaded DOM when the page stalls."""
+        from selenium.common.exceptions import TimeoutException
+
+        driver = self._driver_or_start()
+        try:
+            action()
+        except TimeoutException:
+            with suppress(Exception):
+                driver.execute_script("window.stop()")
+            return False
+        return True
+
     def _cmd_open(self, url: str) -> str:
         driver = self._driver_or_start()
-        driver.get(validate_url(url, block_private=self._config.block_private))
-        return self._snapshot()
+        validated = validate_url(url, block_private=self._config.block_private)
+        complete = self._navigate(lambda: driver.get(validated))
+        snapshot = self._snapshot()
+        if not complete:
+            return f"Page load timed out; showing partial content.\n{snapshot}"
+        return snapshot
 
     def _cmd_text(self, selector: str = "") -> str:
         return self._snapshot(selector)
 
     def _cmd_click(self, selector: str) -> str:
         driver = self._driver_or_start()
-        driver.find_element("css selector", selector).click()
-        return f"Clicked {selector}; now at {driver.current_url}"
+        element = driver.find_element("css selector", selector)
+        complete = self._navigate(element.click)
+        suffix = "" if complete else " (page load timed out)"
+        return f"Clicked {selector}; now at {driver.current_url}{suffix}"
 
     def _cmd_type(self, selector: str, text: str, submit: bool = False) -> str:
         driver = self._driver_or_start()
@@ -227,8 +248,11 @@ class BrowserWorker:
 
     def _cmd_back(self) -> str:
         driver = self._driver_or_start()
-        driver.back()
-        return self._snapshot()
+        complete = self._navigate(driver.back)
+        snapshot = self._snapshot()
+        if not complete:
+            return f"Page load timed out; showing partial content.\n{snapshot}"
+        return snapshot
 
 
 class BrowserPool:

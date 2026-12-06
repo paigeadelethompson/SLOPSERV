@@ -12,7 +12,7 @@ from langchain_core.messages import (
     HumanMessage,
     SystemMessage,
 )
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, ToolException
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
@@ -157,7 +157,7 @@ def build_graph(
     builder.add_edge("compact", "agent")
 
     if tools:
-        builder.add_node("tools", ToolNode(tools))
+        builder.add_node("tools", ToolNode(tools, handle_tool_errors=(ToolException,)))
         builder.add_edge("tools", "agent")
         builder.add_conditional_edges(
             "agent",

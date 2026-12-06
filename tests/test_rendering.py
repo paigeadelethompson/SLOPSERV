@@ -172,6 +172,16 @@ def test_empty_input() -> None:
     assert render_reasoning("") == []
 
 
+def test_reasoning_continuation_matches_prefix_width() -> None:
+    buffer = ReasoningBuffer(flush_interval=0.0, prefix="∴")
+
+    first = buffer.add("one\n", now=0.0)
+    second = buffer.add("two\n", now=0.0)
+
+    assert visible(first) == ["∴ one"]
+    assert visible(second) == ["  two"]
+
+
 def test_reasoning_buffer_emits_complete_lines_only() -> None:
     buffer = ReasoningBuffer(flush_interval=0.0)
 
