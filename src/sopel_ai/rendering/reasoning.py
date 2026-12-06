@@ -2,22 +2,12 @@
 
 from __future__ import annotations
 
-import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sopel_ai.rendering.irc import IrcStyle
 from sopel_ai.rendering.markdown import render_plain, render_reasoning
-
-_BOUNDARY = re.compile(r"[\s.,;:!?)\]}\-]")
-
-
-def _safe_boundary(text: str) -> int:
-    for index in range(len(text) - 1, -1, -1):
-        if _BOUNDARY.match(text[index]):
-            return index + 1
-    return 0
 
 
 @dataclass
@@ -74,17 +64,21 @@ class ReasoningBuffer:
         if force:
             emit = pending
             self._pending = ""
+            self._pending_since = None
         else:
-            boundary = _safe_boundary(pending)
-            if boundary:
-                emit = pending[:boundary]
-                self._pending = pending[boundary:]
+            complete, separator, remainder = pending.rpartition("\n")
+            if separator:
+                emit = complete
+                self._pending = remainder
+                self._pending_since = current if remainder else None
             else:
-                age = current - (self._pending_since or current)
+                since = self._pending_since if self._pending_since is not None else current
+                age = current - since
                 if len(pending) < self.max_pending_chars and age < self.max_hold_seconds:
                     return []
                 emit = pending
                 self._pending = ""
+                self._pending_since = None
 
         if not self._block_started:
             emit = emit.lstrip()

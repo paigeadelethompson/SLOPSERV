@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import time
+
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool, tool
+from langchain_core.tools import BaseTool, ToolException, tool
 
 from sopel_ai.browser.worker import BrowserPool
 
@@ -21,11 +23,21 @@ def make_browser_tools(pool: BrowserPool) -> list[BaseTool]:
     def run(config: RunnableConfig, command: str, *args: object) -> str:
         session_id, _channel = worker(config)
         if not session_id:
-            return "browser error: no session context"
+            raise ToolException("browser error: no session context")
+        future = pool.get(session_id).submit(command, *args)
+        while not future.running() and not future.done():
+            time.sleep(0.05)
         try:
-            return str(pool.get(session_id).submit(command, *args).result(pool.command_timeout))
+            return str(future.result(pool.command_timeout))
+        except TimeoutError as exc:
+            if not future.done():
+                pool.close_session(session_id)
+                raise ToolException(
+                    f"browser {command} timed out after {pool.command_timeout:.0f}s"
+                ) from exc
+            raise ToolException(f"browser {command} failed: {exc}") from exc
         except Exception as exc:
-            return f"browser error: {type(exc).__name__}: {exc}"
+            raise ToolException(f"browser {command} failed: {type(exc).__name__}: {exc}") from exc
 
     @tool
     def browser_open(url: str, config: RunnableConfig) -> str:
@@ -62,7 +74,7 @@ def make_browser_tools(pool: BrowserPool) -> list[BaseTool]:
         """Close the browser for this session."""
         session_id, _channel = worker(config)
         if not session_id:
-            return "browser error: no session context"
+            raise ToolException("browser error: no session context")
         return "Browser closed" if pool.close_session(session_id) else "No browser was open"
 
     return [

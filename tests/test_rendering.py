@@ -44,7 +44,8 @@ def test_markdown_inline_and_blocks() -> None:
     )
     text = "\n".join(visible(output))
 
-    assert "# Title" in text
+    assert "Title" in text
+    assert "# Title" not in text
     assert "bold and italic and code" in text
     assert "• one" in text
     assert "• two" in text
@@ -61,6 +62,26 @@ def test_markdown_table_and_link() -> None:
     assert "a │ b" in text
     assert "1 │ 2" in text
     assert "docs (https://example.com)" in text
+
+
+def test_markdown_table_columns_align() -> None:
+    output = render_markdown("| name | value |\n|---|---|\n| a | 10 |\n| longer | 2 |")
+
+    assert visible(output) == [
+        "name   │ value",
+        "a      │ 10",
+        "longer │ 2",
+    ]
+
+
+def test_markdown_table_honors_alignment() -> None:
+    output = render_markdown("| left | right |\n|:--|--:|\n| a | 1 |\n| bbb | 222 |")
+
+    assert visible(output) == [
+        "left │ right",
+        "a    │     1",
+        "bbb  │   222",
+    ]
 
 
 def test_markdown_code_block() -> None:
@@ -151,16 +172,58 @@ def test_empty_input() -> None:
     assert render_reasoning("") == []
 
 
-def test_reasoning_buffer_throttles_and_caps() -> None:
-    buffer = ReasoningBuffer(flush_interval=1.0, max_lines=2, _clock=lambda: 0.0)
+def test_reasoning_buffer_emits_complete_lines_only() -> None:
+    buffer = ReasoningBuffer(flush_interval=0.0)
 
-    first = buffer.add("one ", now=0.0)
-    assert len(first) == 1
-    assert buffer.add("two ", now=0.5) == []
+    assert buffer.add("The user", now=0.0) == []
+    lines = buffer.add(" said hello.\n", now=0.0)
 
-    second = buffer.add("two ", now=1.0)
-    assert len(second) == 1
-    assert buffer.add("three ", now=2.0) == []
+    assert visible(lines) == ["∴ The user said hello."]
+
+
+def test_reasoning_buffer_throttles_lines() -> None:
+    buffer = ReasoningBuffer(flush_interval=1.0)
+
+    assert len(buffer.add("one\n", now=0.0)) == 1
+    assert buffer.add("two\n", now=0.5) == []
+
+    lines = buffer.add("three\n", now=1.0)
+    assert visible(lines) == ["  two", "  three"]
+
+
+def test_reasoning_buffer_emits_multiline_chunk() -> None:
+    buffer = ReasoningBuffer(flush_interval=0.0)
+
+    lines = buffer.add("one\ntwo\n", now=0.0)
+
+    assert visible(lines) == ["∴ one", "  two"]
+
+
+def test_reasoning_buffer_holds_partial_after_complete_lines() -> None:
+    buffer = ReasoningBuffer(flush_interval=0.0, max_hold_seconds=10.0)
+
+    first = buffer.add("done\npartial", now=0.0)
+    assert visible(first) == ["∴ done"]
+
+    tail = buffer.flush(now=0.1, force=True)
+    assert visible(tail) == ["  partial"]
+
+
+def test_reasoning_buffer_releases_stale_partial() -> None:
+    buffer = ReasoningBuffer(flush_interval=0.0, max_hold_seconds=2.0)
+
+    assert buffer.add("waiting", now=0.0) == []
+    lines = buffer.add(" more", now=3.0)
+
+    assert visible(lines) == ["∴ waiting more"]
+
+
+def test_reasoning_buffer_caps_lines() -> None:
+    buffer = ReasoningBuffer(flush_interval=0.0, max_lines=2)
+
+    first = buffer.add("one\ntwo\nthree\n", now=0.0)
+    assert visible(first) == ["∴ one", "  two"]
+    assert buffer.add("four\n", now=0.0) == []
 
 
 def test_reasoning_buffer_force_flush_and_reset() -> None:
@@ -170,21 +233,9 @@ def test_reasoning_buffer_force_flush_and_reset() -> None:
     assert len(buffer.flush(now=0.2, force=True)) == 1
 
     buffer.reset()
-    lines = buffer.add("again ", now=0.3)
+    lines = buffer.add("again\n", now=0.3)
     assert len(lines) == 1
     assert visible(lines) == ["∴ again"]
-
-
-def test_reasoning_buffer_keeps_internal_spaces() -> None:
-    buffer = ReasoningBuffer(flush_interval=0.0)
-
-    assert buffer.add("The", now=0.0) == []
-    lines = buffer.add(" user ", now=0.0)
-    tail = buffer.add("said", now=0.0)
-    tail += buffer.flush(now=0.0, force=True)
-
-    assert visible(lines) == ["∴ The user"]
-    assert visible(tail) == ["  said"]
 
 
 def test_reasoning_buffer_hard_caps_a_long_word() -> None:

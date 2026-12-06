@@ -3,6 +3,7 @@
 from typing import Any
 
 import pytest
+from langchain_core.tools import ToolException
 
 from sopel_ai.browser.worker import BrowserConfig, BrowserPool, validate_url
 from sopel_ai.harness.tools.browser import make_browser_tools
@@ -125,3 +126,29 @@ def test_browser_tools_are_registered() -> None:
         "browser_back",
         "browser_close",
     ]
+
+
+def test_browser_tool_failure_raises_tool_exception() -> None:
+    def broken(config: BrowserConfig) -> Any:
+        raise RuntimeError("no driver available")
+
+    pool = BrowserPool(BrowserConfig(), driver_factory=broken)
+    tools = {tool.name: tool for tool in make_browser_tools(pool)}
+    try:
+        with pytest.raises(ToolException, match="browser open failed"):
+            tools["browser_open"].invoke(
+                {"url": "http://example.com"},
+                config={"configurable": {"thread_id": "session-1"}},
+            )
+    finally:
+        pool.close()
+
+
+def test_browser_tool_without_session_raises() -> None:
+    pool = BrowserPool(BrowserConfig(), driver_factory=lambda config: FakeDriver())
+    tools = {tool.name: tool for tool in make_browser_tools(pool)}
+    try:
+        with pytest.raises(ToolException, match="no session context"):
+            tools["browser_open"].invoke({"url": "http://example.com"})
+    finally:
+        pool.close()

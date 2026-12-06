@@ -131,7 +131,10 @@ class _MarkdownRenderer:
         self._lists: list[_ListState] = []
         self._links: list[_LinkState] = []
         self._quote_depth = 0
-        self._table_cell = 0
+        self._table_rows: list[list[list[_Segment]]] = []
+        self._table_row: list[list[_Segment]] = []
+        self._table_aligns: list[str] = []
+        self._table_prefix = ""
 
     def render(self, text: str) -> list[_Line]:
         parser = MarkdownIt("commonmark").enable(["table", "strikethrough"])
@@ -261,6 +264,42 @@ class _MarkdownRenderer:
         self._pending_prefix = ""
         self._continuation = ""
 
+    def _emit_table(self) -> None:
+        rows = self._table_rows
+        self._table_rows = []
+        if not rows:
+            return
+        columns = max(len(row) for row in rows)
+        widths = [0] * columns
+        for row in rows:
+            for index, cell in enumerate(row):
+                widths[index] = max(widths[index], _width(cell))
+        for row in rows:
+            segments: list[_Segment] = []
+            if self._table_prefix:
+                segments.append(_Segment(self._table_prefix, IrcStyle()))
+            for index in range(columns):
+                cell = row[index] if index < len(row) else []
+                padding = widths[index] - _width(cell)
+                align = self._table_aligns[index] if index < len(self._table_aligns) else ""
+                if "right" in align:
+                    left, right = padding, 0
+                elif "center" in align:
+                    left = padding // 2
+                    right = padding - left
+                else:
+                    left, right = 0, padding
+                if left:
+                    segments.append(_Segment(" " * left, IrcStyle()))
+                segments.extend(cell)
+                if right and index < columns - 1:
+                    segments.append(_Segment(" " * right, IrcStyle()))
+                if index < columns - 1:
+                    segments.append(_Segment(" │ ", IrcStyle()))
+            self._lines.append(_Line(tuple(segments)))
+        self._table_prefix = ""
+        self._table_aligns = []
+
     def _block(self, token: Token) -> None:
         kind = token.type
         if kind == "inline":
@@ -276,7 +315,6 @@ class _MarkdownRenderer:
             style = _heading_style(level)
             self._styles.append(style)
             self._begin_block()
-            self._write(f"{'#' * level} ", style)
         elif kind == "heading_close":
             self._end_block()
             self._styles.pop()
@@ -316,20 +354,31 @@ class _MarkdownRenderer:
             self._end_block()
         elif kind == "table_open":
             self._begin_block()
+            self._table_prefix = self._pending_prefix
+            self._pending_prefix = ""
+            self._table_rows = []
+            self._table_aligns = []
         elif kind == "tr_open":
-            self._begin_block()
-            self._table_cell = 0
+            self._table_row = []
         elif kind in {"th_open", "td_open"}:
-            if self._table_cell:
-                self._write(" │ ")
             if kind == "th_open":
                 self._styles.append(IrcStyle(bold=True))
+                if len(self._table_aligns) < len(self._table_row) + 1:
+                    self._table_aligns.append(str(dict(token.attrs).get("style", "")))
         elif kind in {"th_close", "td_close"}:
             if kind == "th_close":
                 self._styles.pop()
-            self._table_cell += 1
-        elif kind in {"tr_close", "table_close"}:
+            self._table_row.append(self._current)
+            self._current = []
+        elif kind == "tr_close":
+            self._table_rows.append(self._table_row)
+        elif kind == "table_close":
+            self._emit_table()
             self._end_block()
+
+
+def _width(segments: list[_Segment]) -> int:
+    return sum(len(segment.text) for segment in segments)
 
 
 def _take_text(text: str, limit: int) -> str:

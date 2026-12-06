@@ -36,6 +36,34 @@ def test_real_firefox_driver_opens_page() -> None:
         driver.quit()
 
 
+def test_real_firefox_worker_opens_page() -> None:
+    firefox = shutil.which("firefox")
+    geckodriver = shutil.which("geckodriver")
+    assert firefox, "Firefox is required for the browser test"
+    assert geckodriver, "geckodriver is required for the browser test"
+
+    pool = BrowserPool(
+        BrowserConfig(
+            engine="firefox",
+            headless=True,
+            timeout=20,
+            block_private=False,
+            binary_path=firefox,
+            driver_path=geckodriver,
+        )
+    )
+    try:
+        page = (
+            pool.get("real-firefox")
+            .submit("open", "https://example.com")
+            .result(pool.command_timeout)
+        )
+    finally:
+        pool.close()
+
+    assert "Example Domain" in page
+
+
 def test_real_chromium_pool_opens_page() -> None:
     chrome = shutil.which("chrome")
     chromedriver = shutil.which("chromedriver")

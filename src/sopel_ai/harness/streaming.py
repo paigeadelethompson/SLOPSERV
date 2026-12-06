@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from sopel_ai.harness.reasoning import split_reasoning
 from sopel_ai.harness.runner import OutputSink, TurnStatus
@@ -85,6 +85,17 @@ class AgentStream:
             if not isinstance(messages, list):
                 continue
             for message in messages:
+                if isinstance(message, ToolMessage):
+                    if message.status == "error":
+                        detail = " ".join(str(message.content).split())[:80]
+                        for line in render_tool_breadcrumb(
+                            message.name or "tool",
+                            f"✗ {detail}",
+                            line_length=self._line_length,
+                            color=4,
+                        ):
+                            self._output.say(line)
+                    continue
                 if not isinstance(message, AIMessage):
                     continue
                 for call in message.tool_calls:

@@ -212,7 +212,7 @@ Work tracker for **sopel-ai**, a Sopel IRC plugin that runs an AI agent harness.
 - [ ] `;;status`, `;;stop`, and `;;help` work in both idle and running states.
 - [ ] Tool calls have timeouts and bounded output.
 - [ ] Secrets never appear in logs or LangSmith metadata.
-- [ ] Offline tests pass without a browser, IRC server, or model server.
+- [x] Offline tests pass without a browser, IRC server, or model server.
 
 ## Spikes / risks
 
