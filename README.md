@@ -145,8 +145,8 @@ See [AGENTS.md](AGENTS.md) for the module map and data flow.
   `ToolMessage`, `SystemMessage`) rather than ad-hoc dictionaries.
 - Tools are LangChain `BaseTool` objects (`sandbox_exec` and the browser tools),
   bound with `bind_tools()` only when the selected model advertises tool support.
-- Summarization is a plain chat-model call with structured prompt templates from
-  `harness/prompts.py`.
+- Summarization uses a plain chat-model call with structured prompt
+  templates from `harness/prompts.py`; the full path is described below.
 - Tests use LangChain fake chat models, so the graph is exercised without a live
   Ollama server.
 
@@ -165,6 +165,29 @@ See [AGENTS.md](AGENTS.md) for the module map and data flow.
   tool breadcrumbs go to IRC live, while the final answer is buffered and
   rendered once. Per-session queues, cancellation, and status snapshots live in
   `harness/runner.py` and `harness/executor.py`.
+
+### Summarization (LangChain + LangGraph)
+
+Summarization is our own LangGraph orchestration around a LangChain chat model,
+not a prebuilt LangGraph summarization node:
+
+- `harness/summarize.py` calls `BaseChatModel.invoke()` with the summary and
+  merge prompts from `harness/prompts.py`.
+- The transcript is chunked by estimated token count. One chunk is summarized
+  in a single pass; multiple chunks are map-reduced - summarize each chunk, then
+  merge the partial summaries.
+- In the graph, `prepare` estimates the next prompt against the selected
+  model's context window and sets `needs_compaction` at
+  `auto_summary_threshold` minus `context_reserve_tokens`.
+- The `compact` node summarizes older messages, writes the running summary to
+  `ai_sessions.summary`, and leaves the full transcript in the LangGraph
+  checkpoint. The `agent` node then sends the summary as a system message plus
+  only the most recent `summary_keep_messages`.
+- `;;summarize` runs the same summarizer on demand through the command worker.
+
+The relevant settings are `auto_summary_threshold`, `summary_keep_messages`,
+`summary_target_tokens`, `max_context_override`, and
+`context_reserve_tokens`.
 
 ### LangSmith
 
