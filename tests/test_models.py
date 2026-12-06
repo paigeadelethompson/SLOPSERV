@@ -22,6 +22,7 @@ from sopel_ai.harness.models import (
     extract_token_usage,
     format_context,
     format_model_line,
+    format_model_table,
 )
 from sopel_ai.harness.reasoning import split_reasoning
 
@@ -181,6 +182,27 @@ def test_catalog_model_resolution() -> None:
         catalog.get_model("  ")
 
 
+def test_format_model_table_lists_all_rows() -> None:
+    models = [
+        ModelInfo(
+            f"model-{index}:latest",
+            context_length=8192,
+            capabilities=("completion", "tools"),
+            parameter_size="7B",
+            quantization="Q4_K_M",
+        )
+        for index in range(30)
+    ]
+
+    lines = format_model_table(models, current="model-3:latest")
+    text = "\n".join(lines)
+
+    assert len(lines) == 32
+    assert any(line.startswith("* model-3:latest") for line in lines)
+    assert all(f"model-{index}:latest" in text for index in range(30))
+    assert "more" not in text
+
+
 def test_extract_context_length_prefers_family() -> None:
     info = {"llama.context_length": 4096, "vision.context_length": 8192}
 
@@ -283,6 +305,14 @@ def test_reasoning_from_content_blocks() -> None:
     assert split.reasoning == "hmm"
     assert split.visible == "answer"
     assert split.has_reasoning
+
+
+def test_reasoning_chunks_keep_leading_space() -> None:
+    message = AIMessage(content="", additional_kwargs={"reasoning_content": " user said hi"})
+
+    split = split_reasoning(message)
+
+    assert split.reasoning == " user said hi"
 
 
 def test_reasoning_from_metadata() -> None:

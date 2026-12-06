@@ -138,7 +138,6 @@ class AgentExecutor:
             "turn_id": status.turn_id,
             "system_prompt": build_system_prompt(
                 self._settings,
-                channel=request.channel,
                 nick=request.nick,
                 model=request.model,
                 tools_enabled=tools_enabled,

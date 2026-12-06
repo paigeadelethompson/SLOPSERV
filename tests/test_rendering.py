@@ -99,7 +99,7 @@ def test_reasoning_is_gray_italic() -> None:
     assert len(output) == 2
     assert all(line.startswith("\x0314") for line in output)
     assert all("\x1d" in line for line in output)
-    assert visible(output) == ["∴ thinking", "∴ more thinking"]
+    assert visible(output) == ["∴ thinking", "  more thinking"]
 
 
 def test_plain_text_injection_is_removed() -> None:
@@ -145,23 +145,50 @@ def test_empty_input_and_tiny_limit() -> None:
 def test_reasoning_buffer_throttles_and_caps() -> None:
     buffer = ReasoningBuffer(flush_interval=1.0, max_lines=2, _clock=lambda: 0.0)
 
-    first = buffer.add("one", now=0.0)
+    first = buffer.add("one ", now=0.0)
     assert len(first) == 1
-    assert buffer.add("two", now=0.5) == []
+    assert buffer.add("two ", now=0.5) == []
 
-    second = buffer.add("two", now=1.0)
+    second = buffer.add("two ", now=1.0)
     assert len(second) == 1
-    assert buffer.add("three", now=2.0) == []
+    assert buffer.add("three ", now=2.0) == []
 
 
 def test_reasoning_buffer_force_flush_and_reset() -> None:
     buffer = ReasoningBuffer(flush_interval=10.0, _clock=lambda: 0.0)
-    assert len(buffer.add("one", now=0.0)) == 1
+    assert buffer.add("one", now=0.0) == []
     assert buffer.add("two", now=0.1) == []
     assert len(buffer.flush(now=0.2, force=True)) == 1
 
     buffer.reset()
-    assert len(buffer.add("again", now=0.3)) == 1
+    lines = buffer.add("again ", now=0.3)
+    assert len(lines) == 1
+    assert visible(lines) == ["∴ again"]
+
+
+def test_reasoning_buffer_keeps_internal_spaces() -> None:
+    buffer = ReasoningBuffer(flush_interval=0.0)
+
+    assert buffer.add("The", now=0.0) == []
+    lines = buffer.add(" user ", now=0.0)
+    tail = buffer.add("said", now=0.0)
+    tail += buffer.flush(now=0.0, force=True)
+
+    assert visible(lines) == ["∴ The user"]
+    assert visible(tail) == ["  said"]
+
+
+def test_reasoning_buffer_hard_caps_a_long_word() -> None:
+    buffer = ReasoningBuffer(
+        flush_interval=0.0,
+        max_pending_chars=5,
+        max_hold_seconds=10.0,
+    )
+
+    lines = buffer.add("abcdefgh", now=0.0)
+
+    assert len(lines) == 1
+    assert "abcdefgh" in visible(lines)[0]
 
 
 def test_tool_breadcrumb_is_gray() -> None:

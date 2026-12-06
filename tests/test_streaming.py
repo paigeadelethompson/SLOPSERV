@@ -30,7 +30,7 @@ def test_stream_reasoning_tools_and_visible_text() -> None:
             (
                 AIMessageChunk(
                     content="hello",
-                    additional_kwargs={"reasoning_content": "thinking"},
+                    additional_kwargs={"reasoning_content": "thinking "},
                 ),
                 {"langgraph_node": "agent"},
             ),

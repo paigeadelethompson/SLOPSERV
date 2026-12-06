@@ -19,7 +19,7 @@ from sopel_ai.harness.models import (
     OllamaError,
     ensure_chat_model,
     format_context,
-    format_model_line,
+    format_model_table,
     resolve_context_length,
 )
 from sopel_ai.harness.runner import TurnRequest
@@ -44,6 +44,7 @@ CommandHandler = Callable[..., None]
 
 _COMMANDS: dict[str, CommandHandler] = {}
 _COMMAND_HELP: dict[str, tuple[str, str]] = {}
+PROMPT_PATTERN = r"^;(?!;)\s*(.+)$"
 
 
 def setup(bot: Sopel) -> None:
@@ -373,10 +374,8 @@ def _cmd_list_models(
         if not matching:
             output.say("No models matched.")
             return
-        for model in matching[:25]:
-            output.say(format_model_line(model, current=model.name == current))
-        if len(matching) > 25:
-            output.say(f"... and {len(matching) - 25} more")
+        for line in format_model_table(matching, current=current):
+            output.say(line)
 
     if not runtime.commands.submit(work):
         bot.reply("Command queue is busy; try again.")
@@ -538,7 +537,7 @@ def _cmd_status(
         )
 
 
-@plugin.rule(r"^;\s+(.+)$")
+@plugin.rule(PROMPT_PATTERN)
 @plugin.require_chanmsg
 @plugin.rate(user=2)
 def handle_prompt(bot: SopelWrapper, trigger: Trigger) -> None:

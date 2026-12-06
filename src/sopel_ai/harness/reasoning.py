@@ -75,6 +75,6 @@ def split_reasoning(message: BaseMessage) -> ReasoningSplit:
         text = _THINK_TAGS.sub("", text)
 
     return ReasoningSplit(
-        reasoning="\n".join(part for part in reasoning if part).strip(),
-        visible=text.strip(),
+        reasoning="\n".join(part for part in reasoning if part),
+        visible=text,
     )

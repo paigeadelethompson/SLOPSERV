@@ -23,7 +23,7 @@ These are decisions from the user. Do not "improve" them away.
 - **Sandbox is per channel.** One persistent RestrictedPython child process per `(network, channel)`, shared by every session in that channel. Do not silently change this to per-session or per-user.
 - **Sopel's database is the only database.** Use `bot.db.engine` and prefixed SQLAlchemy tables. Never create a second SQLite file, a Redis/Postgres instance, or a vector store. LangGraph checkpoints also live in Sopel's database.
 - **Renderer.** Parse Markdown with `markdown-it-py`; style IRC output with `ircstyle`.
-- **Reasoning display.** Show reasoning in gray, throttled. Do not remove it.
+- **Reasoning display.** Keep it live token streaming - never batch it per step - and render it gray, word-safe, and throttled. Do not remove it.
 - **Browser.** Selenium, engine selectable between Firefox and Chromium.
 - **Context.** The selected model determines the context window. Auto-summarize before overflow.
 
@@ -67,7 +67,7 @@ src/sopel_ai/
     markdown.py          markdown-it-py -> IRC
     irc.py               ircstyle emitter
     split.py             byte-aware splitting
-    reasoning.py         throttled reasoning and tool breadcrumbs
+    reasoning.py         word-safe live reasoning stream and tool breadcrumbs
 ```
 
 Data flow:

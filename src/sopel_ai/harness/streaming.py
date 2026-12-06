@@ -90,7 +90,7 @@ class AgentStream:
                 for call in message.tool_calls:
                     name = str(call.get("name") or "tool")
                     args = call.get("args") or {}
-                    detail = json.dumps(args, ensure_ascii=False, default=str)
+                    detail = " ".join(json.dumps(args, ensure_ascii=False, default=str).split())
                     for line in render_tool_breadcrumb(
                         name, detail[:60], max_bytes=self._max_bytes
                     ):

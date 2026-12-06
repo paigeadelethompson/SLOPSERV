@@ -423,10 +423,15 @@ def render_reasoning(
     if not clean.strip():
         return []
     style = IrcStyle(fg=color, italics=True)
+    label = prefix if prefix.endswith(" ") else f"{prefix} "
+    continuation = " " * len(label)
+    parts = [raw for raw in clean.split("\n") if raw.strip()]
     lines = [
-        _Line((_Segment(f"{prefix}{raw}", style),), " " * len(prefix))
-        for raw in clean.split("\n")
-        if raw.strip()
+        _Line(
+            (_Segment(f"{label if index == 0 else continuation}{raw}", style),),
+            continuation,
+        )
+        for index, raw in enumerate(parts)
     ]
     return _pack_lines(lines, max_bytes)
 

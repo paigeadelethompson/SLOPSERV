@@ -1,5 +1,6 @@
 """Command dispatcher tests using lightweight IRC fakes."""
 
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -8,7 +9,7 @@ from sqlalchemy.engine import Engine
 
 from sopel_ai.config import Settings
 from sopel_ai.db.migrations import ensure_schema
-from sopel_ai.plugin import handle_command
+from sopel_ai.plugin import PROMPT_PATTERN, handle_command
 from sopel_ai.runtime import PluginRuntime, build_runtime, set_runtime
 from sopel_ai.sessions.manager import Identity
 
@@ -59,6 +60,15 @@ def runtime(engine: Engine) -> Iterator[PluginRuntime]:
 @pytest.fixture
 def bot(runtime: PluginRuntime) -> FakeBot:
     return FakeBot(runtime)
+
+
+def test_prompt_prefix_accepts_both_forms() -> None:
+    pattern = re.compile(PROMPT_PATTERN)
+
+    assert pattern.match(";suck a fuck").group(1) == "suck a fuck"  # type: ignore[union-attr]
+    assert pattern.match("; suck a fuck").group(1) == "suck a fuck"  # type: ignore[union-attr]
+    assert pattern.match(";;help") is None
+    assert pattern.match(";") is None
 
 
 def test_help_lists_registered_commands(bot: FakeBot) -> None:

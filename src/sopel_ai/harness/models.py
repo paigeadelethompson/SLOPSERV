@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -98,6 +98,34 @@ def format_model_line(model: ModelInfo, *, current: bool = False) -> str:
     if details:
         line = f"{line} {details}"
     return line
+
+
+def format_model_table(models: Sequence[ModelInfo], *, current: str | None = None) -> list[str]:
+    """Format every model as an aligned IRC-friendly table."""
+    if not models:
+        return ["No models found."]
+
+    rows: list[tuple[str, str, str, str, str]] = [
+        (
+            "*" if model.name == current else " ",
+            model.name,
+            format_context(model.context_length),
+            ",".join(model.capabilities) or "?",
+            " ".join(part for part in (model.parameter_size, model.quantization) if part),
+        )
+        for model in models
+    ]
+    headers = ("", "Model", "Ctx", "Capabilities", "Details")
+    widths = [max(len(headers[index]), *(len(row[index]) for row in rows)) for index in range(5)]
+
+    def render(row: tuple[str, str, str, str, str]) -> str:
+        return (
+            f"{row[0]:<{widths[0]}} {row[1]:<{widths[1]}} "
+            f"{row[2]:>{widths[2]}} {row[3]:<{widths[3]}} {row[4]}"
+        ).rstrip()
+
+    separator = "-+-".join("-" * width for width in widths)
+    return [render(headers), separator, *(render(row) for row in rows)]
 
 
 def ensure_chat_model(model: ModelInfo) -> str | None:
