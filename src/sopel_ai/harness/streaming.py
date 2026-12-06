@@ -30,12 +30,12 @@ class AgentStream:
         *,
         reasoning: ReasoningBuffer,
         status: TurnStatus,
-        max_bytes: int = 400,
+        line_length: int | None = None,
     ) -> None:
         self._output = output
         self._reasoning = reasoning
         self._status = status
-        self._max_bytes = max_bytes
+        self._line_length = line_length
         self._visible: list[str] = []
         self._tool_calls: list[str] = []
 
@@ -92,7 +92,7 @@ class AgentStream:
                     args = call.get("args") or {}
                     detail = " ".join(json.dumps(args, ensure_ascii=False, default=str).split())
                     for line in render_tool_breadcrumb(
-                        name, detail[:60], max_bytes=self._max_bytes
+                        name, detail[:60], line_length=self._line_length
                     ):
                         self._output.say(line)
                     self._tool_calls.append(name)

@@ -50,10 +50,7 @@ def _context_messages(state: AgentState, settings: Settings) -> list[AnyMessage]
         messages = messages[-settings.summary_keep_messages :]
         system_prompt = f"{system_prompt}\n\nRunning summary:\n{summary}"
 
-    limit = max(
-        256,
-        state.get("context_limit", 8192) - settings.context_reserve_tokens,
-    )
+    limit = max(256, state.get("context_limit", 8192))
     while messages and estimate_messages_tokens(messages, extra=system_prompt) > limit:
         messages = messages[1:]
 
@@ -80,9 +77,7 @@ def build_graph(
             state.get("messages", []),
             extra=f"{state.get('system_prompt', '')}{summary}",
         )
-        threshold = (
-            int(context_limit * settings.auto_summary_threshold) - settings.context_reserve_tokens
-        )
+        threshold = int(context_limit * settings.auto_summary_threshold)
         needs_compaction = (
             estimated > threshold
             and len(state.get("messages", [])) > settings.summary_keep_messages + 1

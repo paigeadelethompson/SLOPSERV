@@ -36,7 +36,6 @@ class _Segment:
 @dataclass(frozen=True)
 class _Line:
     segments: tuple[_Segment, ...]
-    continuation_prefix: str = ""
 
 
 @dataclass
@@ -171,7 +170,7 @@ class _MarkdownRenderer:
 
     def _flush_line(self) -> None:
         if self._current:
-            self._lines.append(_Line(tuple(self._current), self._continuation))
+            self._lines.append(_Line(tuple(self._current)))
             self._current = []
 
     def _ensure_prefix(self) -> None:
@@ -333,54 +332,44 @@ class _MarkdownRenderer:
             self._end_block()
 
 
-def _take_text(text: str, max_bytes: int) -> str:
-    prefix = utf8_prefix(text, max_bytes)
-    if not prefix or len(prefix) >= len(text):
-        return prefix
-    space = prefix.rfind(" ")
-    if space >= max(1, len(prefix) // 2):
-        return prefix[:space]
+def _take_text(text: str, limit: int) -> str:
+    prefix = utf8_prefix(text, limit)
+    if prefix and len(prefix) < len(text):
+        space = prefix.rfind(" ")
+        if space >= max(1, len(prefix) // 2):
+            return prefix[:space]
     return prefix
 
 
-def _pack_line(line: _Line, max_bytes: int) -> list[str]:
+def _pack_segments(segments: tuple[_Segment, ...], line_length: int) -> list[str]:
     output: list[str] = []
     parts: list[str] = []
     used = 0
-    first = True
 
     def flush() -> None:
-        nonlocal parts, used, first
+        nonlocal parts, used
         if parts:
             rendered = "".join(parts)
             if rendered.strip():
                 output.append(rendered)
         parts = []
         used = 0
-        first = False
 
-    def prepare() -> None:
-        nonlocal used
-        if not parts and not first and line.continuation_prefix:
-            parts.append(line.continuation_prefix)
-            used = len(line.continuation_prefix.encode("utf-8"))
-
-    for segment in line.segments:
+    for segment in segments:
         text = segment.text
         overhead = len(apply_style("", segment.style).encode("utf-8"))
         while text:
-            prepare()
-            available = max_bytes - used - overhead
+            available = line_length - used - overhead
             if available <= 0:
                 if parts:
                     flush()
                     continue
-                available = max(1, max_bytes - used)
+                available = max(1, line_length - used)
             chunk = _take_text(text, available)
             if not chunk:
                 chunk = text[0]
             styled = apply_style(chunk, segment.style)
-            if used + len(styled.encode("utf-8")) > max_bytes and parts:
+            if used + len(styled.encode("utf-8")) > line_length and parts:
                 flush()
                 continue
             parts.append(styled)
@@ -394,31 +383,36 @@ def _pack_line(line: _Line, max_bytes: int) -> list[str]:
     return output
 
 
-def _pack_lines(lines: list[_Line], max_bytes: int) -> list[str]:
-    if max_bytes < 16:
-        raise ValueError("max_bytes must be at least 16")
+def _join_lines(lines: list[_Line], line_length: int | None) -> list[str]:
     output: list[str] = []
     for line in lines:
-        output.extend(_pack_line(line, max_bytes))
-    return [line for line in output if line.strip()]
+        if line_length is None:
+            rendered = "".join(
+                apply_style(segment.text, segment.style) for segment in line.segments
+            )
+            if rendered.strip():
+                output.append(rendered)
+        else:
+            output.extend(_pack_segments(line.segments, line_length))
+    return output
 
 
-def render_markdown(text: str, *, max_bytes: int = 400) -> list[str]:
-    """Render Markdown into IRC-safe, size-bounded messages."""
+def render_markdown(text: str, *, line_length: int | None = None) -> list[str]:
+    """Render Markdown into IRC-styled messages."""
     clean = sanitize(text)
     if not clean.strip():
         return []
-    return _pack_lines(_MarkdownRenderer().render(clean), max_bytes)
+    return _join_lines(_MarkdownRenderer().render(clean), line_length)
 
 
 def render_reasoning(
     text: str,
     *,
-    max_bytes: int = 400,
+    line_length: int | None = None,
     color: int = 14,
     prefix: str = "∴ ",
 ) -> list[str]:
-    """Render reasoning as throttled-friendly gray italic lines."""
+    """Render reasoning as gray italic lines."""
     clean = sanitize(text)
     if not clean.strip():
         return []
@@ -429,23 +423,22 @@ def render_reasoning(
     lines = [
         _Line(
             (_Segment(f"{label if index == 0 else continuation}{raw}", style),),
-            continuation,
         )
         for index, raw in enumerate(parts)
     ]
-    return _pack_lines(lines, max_bytes)
+    return _join_lines(lines, line_length)
 
 
 def render_plain(
     text: str,
     *,
-    max_bytes: int = 400,
+    line_length: int | None = None,
     style: IrcStyle | None = None,
 ) -> list[str]:
-    """Render unstyled text with the same sanitizing and splitting rules."""
+    """Render unstyled text with the same sanitizing rules."""
     clean = sanitize(text)
     if not clean:
         return []
     chosen = style or IrcStyle()
     lines = [_Line((_Segment(raw, chosen),)) for raw in clean.split("\n") if raw.strip()]
-    return _pack_lines(lines, max_bytes)
+    return _join_lines(lines, line_length)

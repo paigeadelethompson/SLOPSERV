@@ -120,8 +120,7 @@ def _sandbox_outbound(
     output = ChannelOutput(bot, channel, runtime.send_lock)
 
     if action in {"say", "me", "notice"}:
-        max_bytes = runtime.settings.max_reply_bytes or 400
-        for line in render_plain(text, max_bytes=max_bytes):
+        for line in render_plain(text):
             if not runtime.sandbox_limiter.allow(channel):
                 LOGGER.warning("Sandbox output rate limit hit in %s", channel)
                 return
@@ -150,6 +149,7 @@ def _sandbox_outbound(
             text=text,
             model=model,
             output=output,
+            line_length=bot.safe_text_length(channel),
         )
         if not runtime.runners.submit(request):
             output.say("Sandbox prompt dropped: session queue is full.")
@@ -566,6 +566,7 @@ def handle_prompt(bot: SopelWrapper, trigger: Trigger) -> None:
         text=(trigger.group(1) or "").strip(),
         model=model,
         output=ChannelOutput(bot, str(trigger.sender), runtime.send_lock),
+        line_length=bot.safe_text_length(str(trigger.sender)),
     )
     if not runtime.runners.submit(request):
         bot.reply("Session queue is full; wait or use ;;stop.")

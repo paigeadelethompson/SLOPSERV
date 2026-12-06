@@ -70,6 +70,12 @@ def test_invalid_settings(overrides: dict[str, object]) -> None:
         Settings(**overrides)  # type: ignore[arg-type]
 
 
+def test_context_reserve_allows_unlimited() -> None:
+    assert Settings(context_reserve_tokens=-1).context_reserve_tokens == -1
+    with pytest.raises(ValidationError):
+        Settings(context_reserve_tokens=-2)
+
+
 def test_allowed_nicks_are_cleaned() -> None:
     settings = Settings(allowed_nicks=[" alice ", "", "bob"])
     assert settings.allowed_nicks == ["alice", "bob"]

@@ -32,6 +32,19 @@ class TurnRequest:
     text: str
     model: str
     output: OutputSink
+    line_length: int | None = None
+
+
+class _GuardedOutput:
+    """Drop output once a turn has been cancelled or closed."""
+
+    def __init__(self, output: OutputSink, cancel: threading.Event) -> None:
+        self._output = output
+        self._cancel = cancel
+
+    def say(self, text: str) -> None:
+        if not self._cancel.is_set():
+            self._output.say(text)
 
 
 @dataclass
@@ -145,7 +158,11 @@ class SessionRunner:
                 self._current = status
                 self._cancel.clear()
             try:
-                self._handler(request, self._cancel, status)
+                guarded = replace(
+                    request,
+                    output=_GuardedOutput(request.output, self._cancel),
+                )
+                self._handler(guarded, self._cancel, status)
             except Exception:
                 LOGGER.exception("AI turn failed for session %s", self.session_id)
             finally:

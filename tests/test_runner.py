@@ -1,6 +1,7 @@
 """Runner and tool registry tests."""
 
 import threading
+from typing import Any
 
 from langchain_core.tools import tool
 
@@ -21,7 +22,7 @@ class FakeSink:
         self.lines.append(text)
 
 
-def make_request(session_id: str = "session-1") -> TurnRequest:
+def make_request(session_id: str = "session-1", output: Any = None) -> TurnRequest:
     return TurnRequest(
         session_id=session_id,
         network="net",
@@ -29,7 +30,7 @@ def make_request(session_id: str = "session-1") -> TurnRequest:
         nick="alice",
         text="hello",
         model="fake",
-        output=FakeSink(),
+        output=output or FakeSink(),
     )
 
 
@@ -96,6 +97,27 @@ def test_sliding_window_limiter() -> None:
 
     now[0] = 11.0
     assert limiter.allow("a")
+
+
+def test_runner_drops_output_after_stop() -> None:
+    started = threading.Event()
+    release = threading.Event()
+    sink = FakeSink()
+
+    def handler(request: TurnRequest, cancel: threading.Event, status: object) -> None:
+        request.output.say("early")
+        started.set()
+        release.wait(2)
+        request.output.say("late")
+
+    runner = SessionRunner("session-1", handler)
+    assert runner.submit(make_request(output=sink))
+    assert started.wait(2)
+    assert runner.stop()
+    release.set()
+    runner.close()
+
+    assert sink.lines == ["early"]
 
 
 def test_tool_registry() -> None:

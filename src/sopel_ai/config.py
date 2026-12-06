@@ -32,12 +32,11 @@ class AISection(StaticSection):  # type: ignore[misc]
     summary_keep_messages = ValidatedAttribute("summary_keep_messages", int, default=12)
     summary_target_tokens = ValidatedAttribute("summary_target_tokens", int, default=2048)
     max_context_override = ValidatedAttribute("max_context_override", int, default=0)
-    context_reserve_tokens = ValidatedAttribute("context_reserve_tokens", int, default=1024)
+    context_reserve_tokens = ValidatedAttribute("context_reserve_tokens", int, default=-1)
     request_timeout = ValidatedAttribute("request_timeout", int, default=120)
     max_tool_iterations = ValidatedAttribute("max_tool_iterations", int, default=12)
     turn_queue_depth = ValidatedAttribute("turn_queue_depth", int, default=4)
     tool_output_max_chars = ValidatedAttribute("tool_output_max_chars", int, default=6000)
-    max_reply_bytes = ValidatedAttribute("max_reply_bytes", int, default=0)
     sandbox_enabled = BooleanAttribute("sandbox_enabled", default=True)
     sandbox_timeout = ValidatedAttribute("sandbox_timeout", int, default=30)
     sandbox_memory_mb = ValidatedAttribute("sandbox_memory_mb", int, default=512)
@@ -82,12 +81,11 @@ class Settings(BaseSettings):
     summary_keep_messages: int = 12
     summary_target_tokens: int = 2048
     max_context_override: int = 0
-    context_reserve_tokens: int = 1024
+    context_reserve_tokens: int = -1
     request_timeout: int = 120
     max_tool_iterations: int = 12
     turn_queue_depth: int = 4
     tool_output_max_chars: int = 6000
-    max_reply_bytes: int = 0
     sandbox_enabled: bool = True
     sandbox_timeout: int = 30
     sandbox_memory_mb: int = 512
@@ -127,6 +125,13 @@ class Settings(BaseSettings):
             raise ValueError("reasoning_color must be between 0 and 15")
         return value
 
+    @field_validator("context_reserve_tokens")
+    @classmethod
+    def _validate_context_reserve(cls, value: int) -> int:
+        if value < -1:
+            raise ValueError("context_reserve_tokens must be -1 or greater")
+        return value
+
     @field_validator("auto_summary_threshold")
     @classmethod
     def _validate_summary_threshold(cls, value: float) -> float:
@@ -137,7 +142,6 @@ class Settings(BaseSettings):
     @field_validator(
         "summary_keep_messages",
         "summary_target_tokens",
-        "context_reserve_tokens",
         "request_timeout",
         "max_tool_iterations",
         "turn_queue_depth",
@@ -156,7 +160,6 @@ class Settings(BaseSettings):
 
     @field_validator(
         "max_context_override",
-        "max_reply_bytes",
         "sandbox_idle_timeout",
         "sandbox_audit_retention_days",
     )

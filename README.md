@@ -70,7 +70,6 @@ browser_engine = firefox
 | `reasoning_prefix` | `∴` | Prefix for reasoning lines. |
 | `reasoning_flush_interval` | `1.5` | Seconds between reasoning flushes. |
 | `reasoning_max_lines` | `20` | Maximum reasoning lines per turn. |
-| `max_reply_bytes` | `0` | Reply byte limit; `0` uses the network's `LINELEN`. |
 
 ### Context management
 
@@ -80,7 +79,7 @@ browser_engine = firefox
 | `summary_keep_messages` | `12` | Recent messages kept after summarization. |
 | `summary_target_tokens` | `2048` | Target size of the generated summary. |
 | `max_context_override` | `0` | Optional context cap; `0` uses the selected model's context length. |
-| `context_reserve_tokens` | `1024` | Tokens reserved for the model's response. |
+| `context_reserve_tokens` | `-1` | Output token limit passed to Ollama's `num_predict`; `-1` means unlimited. |
 
 ### Runtime limits
 
@@ -178,7 +177,7 @@ not a prebuilt LangGraph summarization node:
   merge the partial summaries.
 - In the graph, `prepare` estimates the next prompt against the selected
   model's context window and sets `needs_compaction` at
-  `auto_summary_threshold` minus `context_reserve_tokens`.
+  `auto_summary_threshold`.
 - The `compact` node summarizes older messages, writes the running summary to
   `ai_sessions.summary`, and leaves the full transcript in the LangGraph
   checkpoint. The `agent` node then sends the summary as a system message plus
@@ -186,8 +185,7 @@ not a prebuilt LangGraph summarization node:
 - `;;summarize` runs the same summarizer on demand through the command worker.
 
 The relevant settings are `auto_summary_threshold`, `summary_keep_messages`,
-`summary_target_tokens`, `max_context_override`, and
-`context_reserve_tokens`.
+`summary_target_tokens`, and `max_context_override`.
 
 ### LangSmith
 

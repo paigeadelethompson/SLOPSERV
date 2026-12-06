@@ -66,7 +66,7 @@ src/sopel_ai/
   rendering/
     markdown.py          markdown-it-py -> IRC
     irc.py               ircstyle emitter
-    split.py             byte-aware splitting
+    split.py             UTF-8 safe text splitting
     reasoning.py         word-safe live reasoning stream and tool breadcrumbs
 ```
 

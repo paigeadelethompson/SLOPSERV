@@ -19,6 +19,23 @@ class FakeModelProvider:
         return self.model
 
 
+class RecordingModel:
+    def __init__(self) -> None:
+        self.seen: list[list[object]] = []
+
+    def invoke(self, messages: list[object]) -> AIMessage:
+        self.seen.append(list(messages))
+        return AIMessage(content="ok")
+
+
+class RecordingProvider:
+    def __init__(self, model: RecordingModel) -> None:
+        self.model = model
+
+    def get(self, reference: str) -> RecordingModel:
+        return self.model
+
+
 def _run(
     engine: Engine,
     responses: list[str],
@@ -68,6 +85,41 @@ def test_graph_answers_and_updates_session(engine: Engine) -> None:
     session = sessions.get(session_id)
     assert session is not None
     assert session.title == "hello there"
+
+
+def test_graph_sends_exact_user_prompt(engine: Engine) -> None:
+    ensure_schema(engine)
+    sessions = SessionRepository(engine)
+    session = sessions.create(network="net", owner_nick="alice", name="main")
+    model = RecordingModel()
+    dependencies = GraphDependencies(
+        settings=Settings(),
+        models=RecordingProvider(model),  # type: ignore[arg-type]
+        sessions=sessions,
+    )
+    graph = build_graph(dependencies, SopelCheckpointSaver(engine))
+
+    graph.invoke(
+        {
+            "messages": [HumanMessage(content="what is IQ2_XXS")],
+            "session_id": session.id,
+            "network": "net",
+            "channel": "#chan",
+            "nick": "alice",
+            "model": "fake",
+            "turn_id": "turn-1",
+            "system_prompt": "You are helpful.",
+            "context_limit": 8192,
+            "context_tokens": 0,
+            "tools_enabled": False,
+        },
+        {"configurable": {"thread_id": session.id}},
+    )
+
+    seen = model.seen[0]
+    humans = [message for message in seen if isinstance(message, HumanMessage)]
+    assert humans[-1].content == "what is IQ2_XXS"
+    assert all("soft delete" not in str(getattr(m, "content", "")).lower() for m in seen)
 
 
 def test_graph_compacts_before_answering(engine: Engine) -> None:

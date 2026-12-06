@@ -101,7 +101,6 @@ class AgentExecutor:
 
         context_limit = resolve_context_length(self._settings, info)
         tools_enabled = info.tool_support is not False and bool(self._tools)
-        max_bytes = self._settings.max_reply_bytes or 400
         log_event(
             LOGGER,
             "turn_start",
@@ -147,14 +146,14 @@ class AgentExecutor:
         agent_stream = AgentStream(
             request.output,
             reasoning=ReasoningBuffer(
-                max_bytes=max_bytes,
                 color=self._settings.reasoning_color,
                 prefix=self._settings.reasoning_prefix,
+                line_length=request.line_length,
                 flush_interval=self._settings.reasoning_flush_interval,
                 max_lines=self._settings.reasoning_max_lines,
             ),
             status=status,
-            max_bytes=max_bytes,
+            line_length=request.line_length,
         )
         input_state: AgentState = {
             "messages": [HumanMessage(content=user_text)],
@@ -210,7 +209,7 @@ class AgentExecutor:
 
         split = split_reasoning(final)
         if split.visible:
-            for line in render_markdown(split.visible, max_bytes=max_bytes):
+            for line in render_markdown(split.visible, line_length=request.line_length):
                 request.output.say(line)
         usage = extract_token_usage(final)
         if split.visible:
@@ -223,7 +222,7 @@ class AgentExecutor:
             )
             for line in render_plain(
                 status_line,
-                max_bytes=max_bytes,
+                line_length=request.line_length,
                 style=IrcStyle(fg=14),
             ):
                 request.output.say(line)

@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 
 from sopel_ai.rendering.irc import IrcStyle
 from sopel_ai.rendering.markdown import render_plain, render_reasoning
-from sopel_ai.rendering.split import utf8_prefix
 
 _BOUNDARY = re.compile(r"[\s.,;:!?)\]}\-]")
 
@@ -25,9 +24,9 @@ def _safe_boundary(text: str) -> int:
 class ReasoningBuffer:
     """Coalesce streamed reasoning into throttled, word-safe IRC lines."""
 
-    max_bytes: int = 400
     color: int = 14
     prefix: str = "∴ "
+    line_length: int | None = None
     flush_interval: float = 1.5
     max_lines: int = 20
     max_pending_chars: int = 200
@@ -84,8 +83,8 @@ class ReasoningBuffer:
                 age = current - (self._pending_since or current)
                 if len(pending) < self.max_pending_chars and age < self.max_hold_seconds:
                     return []
-                emit = utf8_prefix(pending, self.max_bytes) or pending[0]
-                self._pending = pending[len(emit) :]
+                emit = pending
+                self._pending = ""
 
         if not self._block_started:
             emit = emit.lstrip()
@@ -100,7 +99,7 @@ class ReasoningBuffer:
             return []
         lines = render_reasoning(
             emit,
-            max_bytes=self.max_bytes,
+            line_length=self.line_length,
             color=self.color,
             prefix=label,
         )
@@ -129,11 +128,11 @@ def render_tool_breadcrumb(
     name: str,
     detail: str = "",
     *,
-    max_bytes: int = 400,
+    line_length: int | None = None,
     color: int = 14,
 ) -> list[str]:
     """Render a subdued tool-status line."""
     label = f"⚙ {name}"
     if detail:
         label = f"{label}({detail})"
-    return render_plain(label, max_bytes=max_bytes, style=IrcStyle(fg=color))
+    return render_plain(label, line_length=line_length, style=IrcStyle(fg=color))

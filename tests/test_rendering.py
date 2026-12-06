@@ -1,15 +1,22 @@
 """Markdown, styling, and splitting tests."""
 
 import ircstyle
-import pytest
 
+from sopel_ai.rendering import markdown as _markdown
 from sopel_ai.rendering.irc import IrcStyle, apply_style, sanitize
-from sopel_ai.rendering.markdown import (
-    render_markdown,
-    render_plain,
-    render_reasoning,
-)
 from sopel_ai.rendering.reasoning import ReasoningBuffer, render_tool_breadcrumb
+
+
+def render_markdown(text: str, *, line_length: int | None = None) -> list[str]:
+    return _markdown.render_markdown(text, line_length=line_length)
+
+
+def render_plain(text: str, *, line_length: int | None = None) -> list[str]:
+    return _markdown.render_plain(text, line_length=line_length)
+
+
+def render_reasoning(text: str, *, line_length: int | None = None, color: int = 14) -> list[str]:
+    return _markdown.render_reasoning(text, line_length=line_length, color=color)
 
 
 def visible(lines: list[str]) -> list[str]:
@@ -106,40 +113,42 @@ def test_plain_text_injection_is_removed() -> None:
     assert render_plain("\x0304red\x0f\nnext") == ["red", "next"]
 
 
-def test_long_plain_text_splits_on_words_within_limit() -> None:
+def test_long_plain_text_is_not_truncated() -> None:
     text = "word " * 100
-    output = render_plain(text, max_bytes=80)
+    output = render_plain(text)
+
+    assert len(output) == 1
+    assert output[0].split() == text.split()
+
+
+def test_multibyte_text_is_preserved() -> None:
+    text = "你好世界" * 50
+
+    assert render_plain(text) == [text]
+
+
+def test_styled_long_text_is_not_truncated() -> None:
+    text = ("word " * 100).strip()
+    output = render_markdown(f"**{text}**")
+
+    assert len(output) == 1
+    assert output[0].endswith("\x0f")
+    assert visible(output)[0].count("word") == 100
+
+
+def test_splits_at_explicit_line_length() -> None:
+    text = "word " * 100
+    output = render_plain(text, line_length=80)
 
     assert len(output) > 1
     assert all(len(line.encode("utf-8")) <= 80 for line in output)
     assert " ".join(output).split() == text.split()
 
 
-def test_multibyte_text_is_never_split_mid_character() -> None:
-    text = "你好世界" * 50
-    output = render_plain(text, max_bytes=20)
-
-    assert len(output) > 1
-    assert all(len(line.encode("utf-8")) <= 20 for line in output)
-    assert "".join(output) == text
-
-
-def test_styled_long_text_respects_byte_limit() -> None:
-    text = ("word " * 100).strip()
-    output = render_markdown(f"**{text}**", max_bytes=80)
-
-    assert len(output) > 1
-    assert all(len(line.encode("utf-8")) <= 80 for line in output)
-    assert all(line.endswith("\x0f") for line in output)
-
-
-def test_empty_input_and_tiny_limit() -> None:
+def test_empty_input() -> None:
     assert render_markdown("") == []
     assert render_plain("") == []
     assert render_reasoning("") == []
-
-    with pytest.raises(ValueError):
-        render_plain("hello", max_bytes=8)
 
 
 def test_reasoning_buffer_throttles_and_caps() -> None:

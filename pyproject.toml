@@ -49,6 +49,9 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+"src/sopel_ai/harness/prompts.py" = ["E501"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
