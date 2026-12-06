@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Sequence
 from typing import Any, Literal
 
@@ -27,10 +28,37 @@ from sopel_ai.harness.state import AgentState
 from sopel_ai.harness.streaming import AgentStream
 from sopel_ai.harness.summarize import estimate_tokens
 from sopel_ai.logging import get_plugin_logger, log_event
-from sopel_ai.rendering.markdown import render_markdown
+from sopel_ai.rendering.irc import IrcStyle
+from sopel_ai.rendering.markdown import render_markdown, render_plain
 from sopel_ai.rendering.reasoning import ReasoningBuffer
 
 LOGGER = get_plugin_logger(__name__)
+
+
+def _format_context_amount(tokens: int) -> str:
+    if tokens < 1024:
+        return str(tokens)
+    value = f"{tokens / 1024:.1f}".rstrip("0").rstrip(".")
+    return f"{value}k"
+
+
+def format_turn_status(
+    *,
+    model: str,
+    elapsed: float,
+    completion_tokens: int,
+    prompt_tokens: int,
+    context_limit: int,
+) -> str:
+    """Build the end-of-turn status line."""
+    used = max(0, prompt_tokens + completion_tokens)
+    rate = completion_tokens / elapsed if elapsed > 0 else 0.0
+    percent = round(used * 100 / context_limit) if context_limit > 0 else 0
+    return (
+        f"{model} - {elapsed:.1f}s - {rate:.1f} tok/s "
+        f"{_format_context_amount(used)} ({percent}%) of "
+        f"{_format_context_amount(context_limit) if context_limit > 0 else '?'}"
+    )
 
 
 class AgentExecutor:
@@ -185,6 +213,20 @@ class AgentExecutor:
             for line in render_markdown(split.visible, max_bytes=max_bytes):
                 request.output.say(line)
         usage = extract_token_usage(final)
+        if split.visible:
+            status_line = format_turn_status(
+                model=request.model,
+                elapsed=max(0.0, time.monotonic() - status.started_at),
+                completion_tokens=usage.completion_tokens,
+                prompt_tokens=usage.prompt_tokens,
+                context_limit=context_limit,
+            )
+            for line in render_plain(
+                status_line,
+                max_bytes=max_bytes,
+                style=IrcStyle(fg=14),
+            ):
+                request.output.say(line)
         if usage.prompt_tokens or usage.completion_tokens:
             self._sessions.set_context_tokens(
                 request.session_id,
