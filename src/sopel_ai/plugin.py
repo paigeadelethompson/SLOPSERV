@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 from sopel import plugin
-from sopel.logger import get_logger
+from sopel.tools import get_logger
 
 from sopel_ai.config import AISection, load_settings
 from sopel_ai.db.maintenance import run_retention

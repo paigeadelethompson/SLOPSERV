@@ -11,7 +11,7 @@ from typing import Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sopel.config.types import ListAttribute, StaticSection, ValidatedAttribute
+from sopel.config.types import BooleanAttribute, ListAttribute, StaticSection, ValidatedAttribute
 
 
 class AISection(StaticSection):  # type: ignore[misc]
@@ -23,7 +23,7 @@ class AISection(StaticSection):  # type: ignore[misc]
     system_prompt_file = ValidatedAttribute("system_prompt_file", str, default="")
     prompt_prefix = ValidatedAttribute("prompt_prefix", str, default=";")
     command_prefix = ValidatedAttribute("command_prefix", str, default=";;")
-    show_reasoning = ValidatedAttribute("show_reasoning", bool, default=True)
+    show_reasoning = BooleanAttribute("show_reasoning", default=True)
     reasoning_color = ValidatedAttribute("reasoning_color", int, default=14)
     reasoning_prefix = ValidatedAttribute("reasoning_prefix", str, default="∴")
     reasoning_flush_interval = ValidatedAttribute("reasoning_flush_interval", float, default=1.5)
@@ -38,7 +38,7 @@ class AISection(StaticSection):  # type: ignore[misc]
     turn_queue_depth = ValidatedAttribute("turn_queue_depth", int, default=4)
     tool_output_max_chars = ValidatedAttribute("tool_output_max_chars", int, default=6000)
     max_reply_bytes = ValidatedAttribute("max_reply_bytes", int, default=0)
-    sandbox_enabled = ValidatedAttribute("sandbox_enabled", bool, default=True)
+    sandbox_enabled = BooleanAttribute("sandbox_enabled", default=True)
     sandbox_timeout = ValidatedAttribute("sandbox_timeout", int, default=30)
     sandbox_memory_mb = ValidatedAttribute("sandbox_memory_mb", int, default=512)
     sandbox_max_processes = ValidatedAttribute("sandbox_max_processes", int, default=4)
@@ -46,12 +46,12 @@ class AISection(StaticSection):  # type: ignore[misc]
     sandbox_audit_retention_days = ValidatedAttribute(
         "sandbox_audit_retention_days", int, default=30
     )
-    browser_enabled = ValidatedAttribute("browser_enabled", bool, default=True)
+    browser_enabled = BooleanAttribute("browser_enabled", default=True)
     browser_engine = ValidatedAttribute("browser_engine", str, default="firefox")
     browser_binary = ValidatedAttribute("browser_binary", str, default="")
     browser_driver = ValidatedAttribute("browser_driver", str, default="")
-    browser_block_private = ValidatedAttribute("browser_block_private", bool, default=True)
-    browser_headless = ValidatedAttribute("browser_headless", bool, default=True)
+    browser_block_private = BooleanAttribute("browser_block_private", default=True)
+    browser_headless = BooleanAttribute("browser_headless", default=True)
     browser_timeout = ValidatedAttribute("browser_timeout", int, default=30)
     browser_max_sessions = ValidatedAttribute("browser_max_sessions", int, default=2)
     browser_idle_timeout = ValidatedAttribute("browser_idle_timeout", int, default=900)

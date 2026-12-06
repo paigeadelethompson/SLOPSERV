@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sopel.logger import get_logger
+from sopel.tools import get_logger
 
 _SECRET_MARKERS = ("key", "token", "secret", "password", "credential")
 
