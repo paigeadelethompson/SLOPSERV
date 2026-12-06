@@ -23,11 +23,7 @@ def make_browser_tools(pool: BrowserPool) -> list[BaseTool]:
         if not session_id:
             return "browser error: no session context"
         try:
-            return str(
-                pool.get(session_id)
-                .submit(command, *args)
-                .result(pool.command_timeout)
-            )
+            return str(pool.get(session_id).submit(command, *args).result(pool.command_timeout))
         except Exception as exc:
             return f"browser error: {type(exc).__name__}: {exc}"
 
