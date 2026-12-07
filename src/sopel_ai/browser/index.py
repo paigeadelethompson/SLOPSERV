@@ -1,12 +1,13 @@
-"""In-memory semantic index over text from opened browser pages."""
+"""Semantic index over text from opened browser pages."""
 
 from __future__ import annotations
 
-import math
 import threading
 from dataclasses import dataclass
 
-from sopel_ai.harness.embeddings import Embedder
+from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
+from langchain_core.vectorstores import InMemoryVectorStore
 
 _CHUNK_SIZE = 1000
 _CHUNK_OVERLAP = 200
@@ -20,14 +21,6 @@ class SearchHit:
     title: str
     text: str
     score: float
-
-
-@dataclass
-class _Chunk:
-    url: str
-    title: str
-    text: str
-    vector: list[float] | None = None
 
 
 def chunk_text(
@@ -65,66 +58,45 @@ def chunk_text(
     return chunks
 
 
-def _dot(left: list[float], right: list[float]) -> float:
-    return sum(a * b for a, b in zip(left, right, strict=False))
-
-
-def _norm(vector: list[float]) -> float:
-    return math.sqrt(_dot(vector, vector))
-
-
 class PageIndex:
-    """Thread-safe page chunks with lazy embedding and cosine search."""
+    """Thread-safe page chunks backed by LangChain's in-memory vector store."""
 
-    def __init__(self) -> None:
+    def __init__(self, embedder: Embeddings) -> None:
+        self._embedder = embedder
         self._lock = threading.Lock()
-        self._embed_lock = threading.Lock()
-        self._pending: list[_Chunk] = []
-        self._chunks: list[_Chunk] = []
+        self._store = InMemoryVectorStore(embedding=embedder)
 
     def add_page(self, url: str, title: str, text: str) -> int:
-        """Queue a page's text for embedding; returns the chunk count."""
+        """Chunk and embed a page; returns the number of chunks stored."""
         chunks = chunk_text(text)
+        if not chunks:
+            return 0
+        documents = [
+            Document(page_content=chunk, metadata={"url": url, "title": title}) for chunk in chunks
+        ]
         with self._lock:
-            self._pending.extend(_Chunk(url, title, chunk) for chunk in chunks)
-        return len(chunks)
+            self._store.add_documents(documents)
+        return len(documents)
 
-    def ensure_embedded(self, embedder: Embedder) -> None:
-        """Embed queued chunks, if any."""
-        with self._embed_lock:
-            with self._lock:
-                pending = self._pending
-                self._pending = []
-            if not pending:
-                return
-            vectors = embedder.embed_documents([chunk.text for chunk in pending])
-            for chunk, vector in zip(pending, vectors, strict=True):
-                chunk.vector = vector
-            with self._lock:
-                self._chunks.extend(pending)
-
-    def search(self, vector: list[float], k: int = 5) -> list[SearchHit]:
+    def search(self, query: str, k: int = 5) -> list[SearchHit]:
         """Return the closest chunks by cosine similarity."""
         with self._lock:
-            chunks = [chunk for chunk in self._chunks if chunk.vector is not None]
-        target = _norm(vector)
-        if not chunks or target == 0.0:
-            return []
-        hits: list[SearchHit] = []
-        for chunk in chunks:
-            assert chunk.vector is not None
-            denominator = target * _norm(chunk.vector)
-            score = _dot(vector, chunk.vector) / denominator if denominator else 0.0
-            hits.append(SearchHit(chunk.url, chunk.title, chunk.text, score))
-        hits.sort(key=lambda hit: hit.score, reverse=True)
-        return hits[: max(1, k)]
+            results = self._store.similarity_search_with_score(query, k=max(1, k))
+        return [
+            SearchHit(
+                url=str(document.metadata.get("url", "")),
+                title=str(document.metadata.get("title", "")),
+                text=document.page_content,
+                score=float(score),
+            )
+            for document, score in results
+        ]
 
     def clear(self) -> None:
-        """Drop all pending and embedded chunks."""
+        """Drop every stored chunk."""
         with self._lock:
-            self._pending.clear()
-            self._chunks.clear()
+            self._store = InMemoryVectorStore(embedding=self._embedder)
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._chunks) + len(self._pending)
+            return len(self._store.store)

@@ -20,7 +20,7 @@ from sopel_ai.db.repositories import (
     SessionRepository,
 )
 from sopel_ai.harness.checkpointer import SopelCheckpointSaver
-from sopel_ai.harness.embeddings import OllamaEmbedder
+from sopel_ai.harness.embeddings import make_embedder
 from sopel_ai.harness.executor import AgentExecutor
 from sopel_ai.harness.graph import GraphDependencies, build_graph
 from sopel_ai.harness.models import ChatModelProvider, OllamaModelCatalog
@@ -151,6 +151,16 @@ def build_runtime(*, network: str, settings: Settings, engine: Engine) -> Plugin
         idle_timeout=float(settings.sandbox_idle_timeout),
     )
     tools = ToolRegistry(make_sandbox_tools(sandboxes))
+    embedder = (
+        make_embedder(
+            settings.embedding_backend,
+            settings.embedding_model,
+            base_url=settings.ollama_base_url,
+            timeout=float(settings.request_timeout),
+        )
+        if settings.browser_enabled
+        else None
+    )
     browsers = BrowserPool(
         BrowserConfig(
             engine=settings.browser_engine,
@@ -163,16 +173,10 @@ def build_runtime(*, network: str, settings: Settings, engine: Engine) -> Plugin
             block_private=settings.browser_block_private,
         ),
         max_chars=settings.tool_output_max_chars,
+        embedder=embedder,
     )
     if settings.browser_enabled:
-        embedder = None
-        if settings.embedding_model:
-            embedder = OllamaEmbedder(
-                settings.embedding_model,
-                settings.ollama_base_url,
-                timeout=float(settings.request_timeout),
-            )
-        for browser_tool in make_browser_tools(browsers, embedder):
+        for browser_tool in make_browser_tools(browsers):
             tools.register(browser_tool)
     checkpointer = SopelCheckpointSaver(engine)
     graph = build_graph(

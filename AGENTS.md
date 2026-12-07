@@ -21,7 +21,7 @@ These are decisions from the user. Do not "improve" them away.
 - **Prefixes.** `; <prompt>` chats. `;;<command>` runs commands. `;;` has priority over `;`. These are generic Sopel rules, not `core.prefix` commands.
 - **Sessions are per user.** Sharing is by nick. Shared sessions are addressed as `owner/name`.
 - **Sandbox is per channel.** One persistent RestrictedPython child process per `(network, channel)`, shared by every session in that channel. Do not silently change this to per-session or per-user.
-- **Sopel's database is the only database.** Use `bot.db.engine` and prefixed SQLAlchemy tables. Never create a second SQLite file, a Redis/Postgres instance, or a vector store. LangGraph checkpoints also live in Sopel's database.
+- **Sopel's database is the only database.** Use `bot.db.engine` and prefixed SQLAlchemy tables. Never create a second SQLite file or a Redis/Postgres instance. LangGraph checkpoints also live in Sopel's database.
 - **Renderer.** Parse Markdown with `markdown-it-py`; style IRC output with `ircstyle`.
 - **Reasoning display.** Keep it live token streaming - never batch it per step - and render it gray, word-safe, and throttled. Do not remove it.
 - **Browser.** Selenium, engine selectable between Firefox and Chromium.
@@ -47,7 +47,7 @@ src/sopel_ai/
     prompts.py
     summarize.py         context compaction
     models.py            Ollama catalog + ChatOllama factory
-    embeddings.py        Ollama embedding backend for semantic search
+    embeddings.py        local (model2vec) and Ollama embedding backends
     reasoning.py         reasoning and token extraction
     checkpointer.py      BaseCheckpointSaver over Sopel DB
     executor.py          turn execution and persistence
@@ -65,6 +65,7 @@ src/sopel_ai/
   browser/
     worker.py            Selenium command queue
     index.py             in-memory semantic page index
+    retriever.py         retriever tool over the session page index
   rendering/
     markdown.py          markdown-it-py -> IRC
     irc.py               ircstyle emitter

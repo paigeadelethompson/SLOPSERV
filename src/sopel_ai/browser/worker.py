@@ -15,6 +15,8 @@ from ipaddress import ip_address
 from typing import Any
 from urllib.parse import urlparse
 
+from langchain_core.embeddings import Embeddings
+
 from sopel_ai.browser.index import PageIndex
 
 
@@ -128,12 +130,13 @@ class BrowserWorker:
         *,
         driver_factory: Callable[[BrowserConfig], Any] = _create_driver,
         max_chars: int = 6000,
+        embedder: Embeddings | None = None,
     ) -> None:
         self._config = config
         self._factory = driver_factory
         self._max_chars = max_chars
         self._driver: Any = None
-        self.index = PageIndex()
+        self.index = PageIndex(embedder) if embedder is not None else None
         self._queue: queue.Queue[tuple[str, tuple[Any, ...], Future[Any]] | None] = queue.Queue()
         self._closed = False
         self._last_used = time.monotonic()
@@ -273,13 +276,20 @@ class BrowserPool:
         driver_factory: Callable[[BrowserConfig], Any] = _create_driver,
         max_chars: int = 6000,
         clock: Callable[[], float] = time.monotonic,
+        embedder: Embeddings | None = None,
     ) -> None:
         self._config = config
         self._factory = driver_factory
         self._max_chars = max_chars
         self._clock = clock
+        self._embedder = embedder
         self._lock = threading.Lock()
         self._workers: dict[str, BrowserWorker] = {}
+
+    @property
+    def search_enabled(self) -> bool:
+        """Whether a page index is available for semantic search."""
+        return self._embedder is not None
 
     @property
     def command_timeout(self) -> float:
@@ -306,11 +316,17 @@ class BrowserPool:
                     self._config,
                     driver_factory=self._factory,
                     max_chars=self._max_chars,
+                    embedder=self._embedder,
                 )
                 self._workers[session_id] = worker
         for item in to_close:
             item.close()
         return worker
+
+    def existing(self, session_id: str) -> BrowserWorker | None:
+        """Return the worker for a session without creating one."""
+        with self._lock:
+            return self._workers.get(session_id)
 
     def close_session(self, session_id: str) -> bool:
         with self._lock:

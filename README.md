@@ -56,7 +56,8 @@ browser_engine = firefox
 |---|---|---|
 | `provider` | `ollama` | Model backend. Only Ollama is supported. |
 | `ollama_base_url` | `http://127.0.0.1:11434` | Ollama server URL. |
-| `embedding_model` | `nomic-embed-text` | Ollama embedding model for browser page search; pull it first. |
+| `embedding_backend` | `model2vec` | Embeddings for browser page search: `model2vec` (local), `ollama`, or `none`. |
+| `embedding_model` | empty | Model name; empty uses the backend default (`minishlab/potion-retrieval-32M` or `nomic-embed-text`). |
 | `default_model` | empty | Model used when a session has none selected. |
 | `system_prompt_file` | empty | Optional file with the base system prompt. |
 | `prompt_prefix` | `;` | Prefix for chat prompts. |
@@ -116,10 +117,12 @@ browser_engine = firefox
 | `browser_max_sessions` | `2` | Maximum concurrent browser workers. |
 | `browser_idle_timeout` | `900` | Seconds before an idle browser is closed; `0` disables. |
 
-When `embedding_model` is set, `browser_open` also indexes the full page text
+When embeddings are enabled, `browser_open` also indexes the full page text
 and exposes `browser_search`: the model can semantically search everything
 opened in the session instead of only seeing the truncated snapshot. The index
-is in memory for the life of the browser session; no vector store is used.
+uses LangChain's in-memory vector store and lives as long as the browser
+session. `model2vec` runs entirely on the bot host (the model downloads from
+Hugging Face on first use); `ollama` uses the configured Ollama server.
 
 ### Access
 

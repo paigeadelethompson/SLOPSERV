@@ -6,17 +6,13 @@ import time
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, ToolException, tool
+from langchain_core.tools.retriever import create_retriever_tool
 
+from sopel_ai.browser.retriever import BrowserRetriever
 from sopel_ai.browser.worker import BrowserPool
-from sopel_ai.harness.embeddings import Embedder
-
-_SEARCH_RESULT_LIMIT = 20
 
 
-def make_browser_tools(
-    pool: BrowserPool,
-    embedder: Embedder | None = None,
-) -> list[BaseTool]:
+def make_browser_tools(pool: BrowserPool) -> list[BaseTool]:
     """Build Selenium browser tools bound to the per-session pool."""
 
     def worker(config: RunnableConfig) -> tuple[str, str]:
@@ -48,45 +44,33 @@ def make_browser_tools(
     def index_page(config: RunnableConfig, url: str) -> int:
         """Index the full text of the page the browser is showing."""
         session_id, _channel = worker(config)
+        index = pool.get(session_id).index
+        if index is None:
+            return 0
         try:
             source = run(config, "source")
         except ToolException:
             return 0
         title, _, rest = source.partition("\n")
         page_url, _, body = rest.partition("\n")
-        return pool.get(session_id).index.add_page(page_url or url, title, body)
+        return index.add_page(page_url or url, title, body)
 
     @tool
     def browser_open(url: str, config: RunnableConfig) -> str:
         """Open an http(s) URL and return the page title, URL, and text."""
         result = run(config, "open", url)
-        if embedder is not None:
-            chunks = index_page(config, url)
-            if chunks:
-                result += (
-                    f"\n[{chunks} text chunks indexed; use browser_search to search the full page]"
-                )
+        if pool.search_enabled:
+            try:
+                chunks = index_page(config, url)
+            except Exception as exc:
+                result += f"\n[page indexing failed: {type(exc).__name__}: {exc}]"
+            else:
+                if chunks:
+                    result += (
+                        f"\n[{chunks} text chunks indexed; "
+                        "use browser_search to search the full page]"
+                    )
         return result
-
-    @tool
-    def browser_search(query: str, config: RunnableConfig, k: int = 5) -> str:
-        """Semantically search the text of pages opened in this session."""
-        session_id, _channel = worker(config)
-        if not session_id:
-            raise ToolException("browser error: no session context")
-        if embedder is None:
-            raise ToolException("semantic search is not configured")
-        index = pool.get(session_id).index
-        try:
-            index.ensure_embedded(embedder)
-            vector = embedder.embed_query(query)
-        except Exception as exc:
-            raise ToolException(f"embedding failed: {type(exc).__name__}: {exc}") from exc
-        limit = max(1, min(int(k), _SEARCH_RESULT_LIMIT))
-        hits = index.search(vector, limit)
-        if not hits:
-            return "No pages indexed yet; open a page with browser_open first."
-        return "\n\n".join(f"{hit.title} ({hit.url}) [{hit.score:.2f}]\n{hit.text}" for hit in hits)
 
     @tool
     def browser_text(selector: str, config: RunnableConfig) -> str:
@@ -130,6 +114,13 @@ def make_browser_tools(
         browser_back,
         browser_close,
     ]
-    if embedder is not None:
-        tools.insert(1, browser_search)
+    if pool.search_enabled:
+        tools.insert(
+            1,
+            create_retriever_tool(
+                BrowserRetriever(pool=pool),
+                "browser_search",
+                "Semantically search the text of pages opened in this browser session.",
+            ),
+        )
     return tools
