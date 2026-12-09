@@ -9,7 +9,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.engine import Engine
 
 from sopel_ai.browser.worker import BrowserConfig, BrowserPool
@@ -22,10 +21,8 @@ from sopel_ai.db.repositories import (
 from sopel_ai.harness.checkpointer import SopelCheckpointSaver
 from sopel_ai.harness.embeddings import make_embedder
 from sopel_ai.harness.executor import AgentExecutor
-from sopel_ai.harness.graph import GraphDependencies, build_graph
 from sopel_ai.harness.models import ChatModelProvider, OllamaModelCatalog
 from sopel_ai.harness.runner import RunnerPool
-from sopel_ai.harness.state import AgentState
 from sopel_ai.harness.tools.browser import make_browser_tools
 from sopel_ai.harness.tools.registry import ToolRegistry
 from sopel_ai.harness.tools.sandbox import make_sandbox_tools
@@ -115,7 +112,6 @@ class PluginRuntime:
     models: ChatModelProvider
     tools: ToolRegistry
     checkpointer: SopelCheckpointSaver
-    graph: CompiledStateGraph[AgentState, Any, AgentState, AgentState]
     executor: AgentExecutor
     runners: RunnerPool
     commands: CommandExecutor
@@ -179,22 +175,13 @@ def build_runtime(*, network: str, settings: Settings, engine: Engine) -> Plugin
         for browser_tool in make_browser_tools(browsers):
             tools.register(browser_tool)
     checkpointer = SopelCheckpointSaver(engine)
-    graph = build_graph(
-        GraphDependencies(
-            settings=settings,
-            models=models,
-            sessions=sessions,
-            tools=tools.all(),
-        ),
-        checkpointer,
-    )
     executor = AgentExecutor(
-        graph,
         settings=settings,
         models=models,
         catalog=catalog,
         sessions=sessions,
         messages=messages,
+        checkpointer=checkpointer,
         tools=tools.all(),
     )
     return PluginRuntime(
@@ -209,7 +196,6 @@ def build_runtime(*, network: str, settings: Settings, engine: Engine) -> Plugin
         models=models,
         tools=tools,
         checkpointer=checkpointer,
-        graph=graph,
         executor=executor,
         runners=RunnerPool(executor, max_queue=settings.turn_queue_depth),
         commands=CommandExecutor(),

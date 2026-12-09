@@ -8,7 +8,7 @@ from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
-from sopel_ai.harness.reasoning import split_reasoning
+from sopel_ai.harness.reasoning import answer_text, reasoning_text
 from sopel_ai.harness.runner import OutputSink, TurnStatus
 from sopel_ai.rendering.reasoning import ReasoningBuffer, render_tool_breadcrumb
 
@@ -67,12 +67,13 @@ class AgentStream:
             if isinstance(node, str):
                 self._status.node = node
 
-        split = split_reasoning(chunk)
-        if split.reasoning:
-            for line in self._reasoning.add(split.reasoning):
+        reasoning = reasoning_text(chunk)
+        if reasoning:
+            for line in self._reasoning.add(reasoning):
                 self._output.say(line)
-        if split.visible:
-            self._visible.append(split.visible)
+        visible = answer_text(chunk)
+        if visible:
+            self._visible.append(visible)
 
     def _updates(self, data: Any) -> None:
         if not isinstance(data, dict):

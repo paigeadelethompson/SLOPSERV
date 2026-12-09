@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 _CHUNK_SIZE = 1000
 _CHUNK_OVERLAP = 200
@@ -30,32 +31,16 @@ def chunk_text(
     overlap: int = _CHUNK_OVERLAP,
 ) -> list[str]:
     """Split text into overlapping windows, preferring paragraph breaks."""
+    if size <= 0:
+        raise ValueError("size must be positive")
     clean = text.strip()
     if not clean:
         return []
-    if size <= 0:
-        raise ValueError("size must be positive")
-    overlap = max(0, min(overlap, size - 1))
-    chunks: list[str] = []
-    start = 0
-    while start < len(clean):
-        end = min(start + size, len(clean))
-        if end < len(clean):
-            window = clean[start:end]
-            split = window.rfind("\n\n")
-            if split < size // 2:
-                split = window.rfind("\n")
-            if split < size // 2:
-                split = window.rfind(" ")
-            if split > 0:
-                end = start + split + 1
-        chunk = clean[start:end].strip()
-        if chunk:
-            chunks.append(chunk)
-        if end >= len(clean):
-            break
-        start = max(start + 1, end - overlap)
-    return chunks
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=size,
+        chunk_overlap=max(0, min(overlap, size - 1)),
+    )
+    return splitter.split_text(clean)
 
 
 class PageIndex:

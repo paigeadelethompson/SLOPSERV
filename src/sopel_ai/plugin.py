@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
+from langchain_core.messages.utils import count_tokens_approximately
 from sopel import plugin
 from sopel.tools import get_logger
 
@@ -15,6 +16,7 @@ from sopel_ai.config import AISection, load_settings
 from sopel_ai.db.maintenance import run_retention
 from sopel_ai.db.migrations import ensure_schema
 from sopel_ai.db.repositories import SessionRecord
+from sopel_ai.harness.graph import summarize_history
 from sopel_ai.harness.models import (
     OllamaError,
     ensure_chat_model,
@@ -23,7 +25,6 @@ from sopel_ai.harness.models import (
     resolve_context_length,
 )
 from sopel_ai.harness.runner import TurnRequest
-from sopel_ai.harness.summarize import estimate_tokens, summarize_context
 from sopel_ai.rendering.markdown import render_plain
 from sopel_ai.runtime import (
     ChannelOutput,
@@ -437,27 +438,24 @@ def _cmd_summarize(
         if not history:
             output.say("Nothing to summarize yet.")
             return
-        keep = runtime.settings.summary_keep_messages
-        older = history[:-keep] if len(history) > keep else history
-        older_messages: list[AnyMessage] = [
+        history_messages: list[AnyMessage] = [
             HumanMessage(content=item.content)
             if item.role == "user"
             else AIMessage(content=item.content)
-            for item in older
+            for item in history
         ]
         try:
             model = runtime.models.get(model_name)
-            summary = summarize_context(
-                model,
-                session.summary,
-                older_messages,
-                target_tokens=runtime.settings.summary_target_tokens,
-            )
+            summary = summarize_history(model, history_messages, runtime.settings)
         except Exception as exc:
             output.say(f"Summarization failed: {exc}")
             return
-        runtime.sessions.set_summary(session.id, summary, estimate_tokens(summary))
-        output.say(f"Summary updated ({estimate_tokens(summary)} tokens).")
+        if not summary:
+            output.say("Nothing to summarize yet.")
+            return
+        tokens = count_tokens_approximately([summary])
+        runtime.sessions.set_summary(session.id, summary, tokens)
+        output.say(f"Summary updated ({tokens} tokens).")
 
     if not runtime.commands.submit(work):
         bot.reply("Command queue is busy; try again.")

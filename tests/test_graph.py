@@ -1,144 +1,86 @@
-"""Agent graph tests with fake chat models."""
+"""Agent loop tests with fake chat models."""
 
 from langchain_core.language_models.fake_chat_models import (
     FakeListChatModel,
     FakeMessagesListChatModel,
 )
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import ToolException, tool
+from pydantic import Field
 from sqlalchemy.engine import Engine
 
 from sopel_ai.config import Settings
 from sopel_ai.db.migrations import ensure_schema
-from sopel_ai.db.repositories import SessionRepository
 from sopel_ai.harness.checkpointer import SopelCheckpointSaver
-from sopel_ai.harness.graph import GraphDependencies, build_graph
+from sopel_ai.harness.graph import build_agent, extract_summary, summarize_history
 
 
-class FakeModelProvider:
-    def __init__(self, model: FakeListChatModel) -> None:
-        self.model = model
+class RecordingChatModel(FakeListChatModel):
+    seen: list[list[BaseMessage]] = Field(default_factory=list)
 
-    def get(self, reference: str) -> FakeListChatModel:
-        return self.model
-
-
-class RecordingModel:
-    def __init__(self) -> None:
-        self.seen: list[list[object]] = []
-
-    def invoke(self, messages: list[object]) -> AIMessage:
+    def _call(self, messages, stop=None, run_manager=None, **kwargs):  # type: ignore[no-untyped-def]
         self.seen.append(list(messages))
-        return AIMessage(content="ok")
+        return super()._call(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 
-class RecordingProvider:
-    def __init__(self, model: RecordingModel) -> None:
-        self.model = model
-
-    def get(self, reference: str) -> RecordingModel:
-        return self.model
+class ToolCallingModel(FakeMessagesListChatModel):
+    def bind_tools(self, tools: object, **kwargs: object) -> "ToolCallingModel":
+        return self
 
 
-def _run(
+def _agent(
     engine: Engine,
-    responses: list[str],
-    messages: list[HumanMessage],
+    model: FakeListChatModel,
     *,
-    context_limit: int = 8192,
-    settings: Settings | None = None,
-) -> tuple[dict[str, object], SessionRepository, str]:
+    tools=(),
+    settings=None,
+    context_limit=8192,
+    on_complete=None,
+):  # type: ignore[no-untyped-def]
     ensure_schema(engine)
-    sessions = SessionRepository(engine)
-    session = sessions.create(network="net", owner_nick="alice", name="main")
-    dependencies = GraphDependencies(
+    return build_agent(
+        model=model,
+        tools=list(tools),
         settings=settings or Settings(),
-        models=FakeModelProvider(FakeListChatModel(responses=responses)),  # type: ignore[arg-type]
-        sessions=sessions,
-    )
-    graph = build_graph(dependencies, SopelCheckpointSaver(engine))
-    result = graph.invoke(
-        {
-            "messages": messages,
-            "session_id": session.id,
-            "network": "net",
-            "channel": "#chan",
-            "nick": "alice",
-            "model": "fake",
-            "turn_id": "turn-1",
-            "system_prompt": "You are helpful.",
-            "context_limit": context_limit,
-            "context_tokens": 0,
-            "tools_enabled": False,
-        },
-        {"configurable": {"thread_id": session.id}},
-    )
-    return result, sessions, session.id
-
-
-def test_graph_answers_and_updates_session(engine: Engine) -> None:
-    result, sessions, session_id = _run(
-        engine,
-        ["Hello from the model"],
-        [HumanMessage(content="hello there")],
+        checkpointer=SopelCheckpointSaver(engine),
+        system_prompt="You are helpful.",
+        context_limit=context_limit,
+        on_complete=on_complete,
     )
 
-    last = result["messages"][-1]  # type: ignore[index]
+
+def test_agent_answers(engine: Engine) -> None:
+    agent = _agent(engine, FakeListChatModel(responses=["Hello from the model"]))
+
+    result = agent.invoke(
+        {"messages": [HumanMessage(content="hello there")]},
+        {"configurable": {"thread_id": "answers"}},
+    )
+
+    last = result["messages"][-1]
     assert isinstance(last, AIMessage)
     assert last.content == "Hello from the model"
-    session = sessions.get(session_id)
-    assert session is not None
-    assert session.title == "hello there"
 
 
-def test_graph_sends_exact_user_prompt(engine: Engine) -> None:
-    ensure_schema(engine)
-    sessions = SessionRepository(engine)
-    session = sessions.create(network="net", owner_nick="alice", name="main")
-    model = RecordingModel()
-    dependencies = GraphDependencies(
-        settings=Settings(),
-        models=RecordingProvider(model),  # type: ignore[arg-type]
-        sessions=sessions,
-    )
-    graph = build_graph(dependencies, SopelCheckpointSaver(engine))
+def test_agent_sends_exact_user_prompt(engine: Engine) -> None:
+    model = RecordingChatModel(responses=["ok"])
+    agent = _agent(engine, model)
 
-    graph.invoke(
-        {
-            "messages": [HumanMessage(content="what is IQ2_XXS")],
-            "session_id": session.id,
-            "network": "net",
-            "channel": "#chan",
-            "nick": "alice",
-            "model": "fake",
-            "turn_id": "turn-1",
-            "system_prompt": "You are helpful.",
-            "context_limit": 8192,
-            "context_tokens": 0,
-            "tools_enabled": False,
-        },
-        {"configurable": {"thread_id": session.id}},
+    agent.invoke(
+        {"messages": [HumanMessage(content="what is IQ2_XXS")]},
+        {"configurable": {"thread_id": "exact-prompt"}},
     )
 
     seen = model.seen[0]
     humans = [message for message in seen if isinstance(message, HumanMessage)]
     assert humans[-1].content == "what is IQ2_XXS"
-    assert all("soft delete" not in str(getattr(m, "content", "")).lower() for m in seen)
 
 
-def test_graph_turns_tool_exception_into_error_message(engine: Engine) -> None:
-    ensure_schema(engine)
-    sessions = SessionRepository(engine)
-    session = sessions.create(network="net", owner_nick="alice", name="main")
-
+def test_agent_turns_tool_exception_into_error_message(engine: Engine) -> None:
     @tool
     def broken() -> str:
         """Always fails."""
         raise ToolException("kaboom")
-
-    class ToolCallingModel(FakeMessagesListChatModel):
-        def bind_tools(self, tools: object, **kwargs: object) -> "ToolCallingModel":
-            return self
 
     model = ToolCallingModel(
         responses=[
@@ -149,31 +91,14 @@ def test_graph_turns_tool_exception_into_error_message(engine: Engine) -> None:
             AIMessage(content="recovered"),
         ]
     )
-    dependencies = GraphDependencies(
-        settings=Settings(),
-        models=FakeModelProvider(model),  # type: ignore[arg-type]
-        sessions=sessions,
-        tools=[broken],
-    )
-    graph = build_graph(dependencies, SopelCheckpointSaver(engine))
-    result = graph.invoke(
-        {
-            "messages": [HumanMessage(content="try the tool")],
-            "session_id": session.id,
-            "network": "net",
-            "channel": "#chan",
-            "nick": "alice",
-            "model": "fake",
-            "turn_id": "turn-1",
-            "system_prompt": "You are helpful.",
-            "context_limit": 8192,
-            "context_tokens": 0,
-            "tools_enabled": True,
-        },
-        {"configurable": {"thread_id": session.id}},
+    agent = _agent(engine, model, tools=[broken])
+
+    result = agent.invoke(
+        {"messages": [HumanMessage(content="try the tool")]},
+        {"configurable": {"thread_id": "tool-error"}},
     )
 
-    messages = result["messages"]  # type: ignore[index]
+    messages = result["messages"]
     tool_messages = [message for message in messages if isinstance(message, ToolMessage)]
     assert tool_messages
     assert tool_messages[-1].status == "error"
@@ -182,18 +107,47 @@ def test_graph_turns_tool_exception_into_error_message(engine: Engine) -> None:
     assert messages[-1].content == "recovered"
 
 
-def test_graph_compacts_before_answering(engine: Engine) -> None:
-    result, sessions, session_id = _run(
+def test_agent_compacts_before_answering(engine: Engine) -> None:
+    model = FakeListChatModel(responses=["short summary", "answer after summary"])
+    agent = _agent(
         engine,
-        ["short summary", "answer after summary"],
-        [HumanMessage(content="x" * 400) for _ in range(5)],
-        context_limit=100,
+        model,
         settings=Settings(summary_keep_messages=2),
+        context_limit=100,
     )
 
-    last = result["messages"][-1]  # type: ignore[index]
-    assert isinstance(last, AIMessage)
-    assert last.content == "answer after summary"
-    session = sessions.get(session_id)
-    assert session is not None
-    assert session.summary == "short summary"
+    result = agent.invoke(
+        {"messages": [HumanMessage(content="x" * 400) for _ in range(5)]},
+        {"configurable": {"thread_id": "compaction"}},
+    )
+
+    messages = result["messages"]
+    assert extract_summary(messages) == "short summary"
+    assert isinstance(messages[-1], AIMessage)
+    assert messages[-1].content == "answer after summary"
+
+
+def test_agent_reports_completion_through_middleware(engine: Engine) -> None:
+    seen: list[list[BaseMessage]] = []
+    agent = _agent(
+        engine,
+        FakeListChatModel(responses=["done"]),
+        on_complete=seen.append,
+    )
+
+    agent.invoke(
+        {"messages": [HumanMessage(content="hello")]},
+        {"configurable": {"thread_id": "completion-hook"}},
+    )
+
+    assert seen
+    assert seen[-1][-1].content == "done"
+
+
+def test_summarize_history_uses_middleware() -> None:
+    model = FakeListChatModel(responses=["on demand summary"])
+    messages = [HumanMessage(content="x" * 100) for _ in range(4)]
+
+    summary = summarize_history(model, messages, Settings(summary_keep_messages=1))
+
+    assert summary == "on demand summary"

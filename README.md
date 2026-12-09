@@ -153,16 +153,18 @@ See [AGENTS.md](AGENTS.md) for the module map and data flow.
   `ToolMessage`, `SystemMessage`) rather than ad-hoc dictionaries.
 - Tools are LangChain `BaseTool` objects (`sandbox_exec` and the browser tools),
   bound with `bind_tools()` only when the selected model advertises tool support.
-- Summarization uses a plain chat-model call with structured prompt
-  templates from `harness/prompts.py`; the full path is described below.
+- Summarization uses LangChain's `SummarizationMiddleware` inside a
+  `create_agent` loop; the full path is described below.
 - Tests use LangChain fake chat models, so the graph is exercised without a live
   Ollama server.
 
 ### LangGraph
 
-- `harness/graph.py` builds a `StateGraph` over the `AgentState` typed state.
-- Nodes are `prepare`, `compact`, `agent`, `tools`, and `finalize`, with
-  conditional edges for compaction and the tool loop. `ToolNode` executes model
+- `harness/graph.py` builds the agent loop with LangChain's `create_agent`,
+  compiled per turn over the `AgentState` typed state.
+- `SummarizationMiddleware` compacts the history before a model call when the
+  context threshold is reached, and `ToolErrorMiddleware` turns tool exceptions
+  into error `ToolMessage`s so the model can recover. `ToolNode` executes model
   tool calls.
 - `messages` uses LangGraph's `add_messages` reducer, so each turn appends to the
   checkpointed conversation instead of replacing it.
@@ -174,24 +176,23 @@ See [AGENTS.md](AGENTS.md) for the module map and data flow.
   rendered once. Per-session queues, cancellation, and status snapshots live in
   `harness/runner.py` and `harness/executor.py`.
 
-### Summarization (LangChain + LangGraph)
+### Summarization (LangChain middleware)
 
-Summarization is our own LangGraph orchestration around a LangChain chat model,
-not a prebuilt LangGraph summarization node:
+Summarization is LangChain's `SummarizationMiddleware`, run by the `create_agent`
+loop in `harness/graph.py`:
 
-- `harness/summarize.py` calls `BaseChatModel.invoke()` with the summary and
-  merge prompts from `harness/prompts.py`.
-- The transcript is chunked by estimated token count. One chunk is summarized
-  in a single pass; multiple chunks are map-reduced - summarize each chunk, then
-  merge the partial summaries.
-- In the graph, `prepare` estimates the next prompt against the selected
-  model's context window and sets `needs_compaction` at
-  `auto_summary_threshold`.
-- The `compact` node summarizes older messages, writes the running summary to
-  `ai_sessions.summary`, and leaves the full transcript in the LangGraph
-  checkpoint. The `agent` node then sends the summary as a system message plus
-  only the most recent `summary_keep_messages`.
-- `;;summarize` runs the same summarizer on demand through the command worker.
+- Each turn compiles an agent for the selected Ollama model with a
+  `SummarizationMiddleware` whose token trigger is
+  `context_limit * auto_summary_threshold`, whose retention is
+  `summary_keep_messages`, and whose prompt targets `summary_target_tokens`.
+- Before a model call, the middleware counts the messages and, when the trigger
+  is met, asks the model to extract the most important context. It replaces the
+  older messages with that summary and preserves recent messages, keeping
+  AI/tool call pairs together.
+- The summary arrives as a `HumanMessage` tagged with
+  `lc_source="summarization"`. `AgentExecutor` persists its text to
+  `ai_sessions.summary` after the turn, so `;;status` can report the size.
+- `;;summarize` runs the same middleware on demand through the command worker.
 
 The relevant settings are `auto_summary_threshold`, `summary_keep_messages`,
 `summary_target_tokens`, and `max_context_override`.

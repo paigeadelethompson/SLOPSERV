@@ -24,7 +24,7 @@ from sopel_ai.harness.models import (
     format_model_line,
     format_model_table,
 )
-from sopel_ai.harness.reasoning import split_reasoning
+from sopel_ai.harness.reasoning import answer_text, reasoning_text
 
 TAGS: dict[str, Any] = {
     "models": [
@@ -292,7 +292,7 @@ def test_chat_model_provider_recreates_on_model_change() -> None:
     assert second is not first
 
 
-def test_reasoning_from_content_blocks() -> None:
+def test_reasoning_blocks_are_extracted() -> None:
     message = AIMessage(
         content=[
             {"type": "thinking", "thinking": "hmm"},
@@ -300,37 +300,21 @@ def test_reasoning_from_content_blocks() -> None:
         ]
     )
 
-    split = split_reasoning(message)
-
-    assert split.reasoning == "hmm"
-    assert split.visible == "answer"
-    assert split.has_reasoning
+    assert reasoning_text(message) == "hmm"
+    assert answer_text(message) == "answer"
 
 
-def test_reasoning_chunks_keep_leading_space() -> None:
-    message = AIMessage(content="", additional_kwargs={"reasoning_content": " user said hi"})
-
-    split = split_reasoning(message)
-
-    assert split.reasoning == " user said hi"
-
-
-def test_reasoning_from_metadata() -> None:
+def test_reasoning_metadata_is_a_fallback() -> None:
     message = AIMessage(content="answer", additional_kwargs={"reasoning_content": "hmm"})
 
-    split = split_reasoning(message)
-
-    assert split.reasoning == "hmm"
-    assert split.visible == "answer"
+    assert reasoning_text(message) == "hmm"
+    assert answer_text(message) == "answer"
 
 
-def test_reasoning_from_inline_tags() -> None:
-    message = AIMessage(content="<think>hmm</think>answer")
+def test_reasoning_metadata_keeps_leading_space() -> None:
+    message = AIMessage(content="", additional_kwargs={"reasoning_content": " user said hi"})
 
-    split = split_reasoning(message)
-
-    assert split.reasoning == "hmm"
-    assert split.visible == "answer"
+    assert reasoning_text(message) == " user said hi"
 
 
 def test_reasoning_blocks_win_over_metadata() -> None:
@@ -339,14 +323,18 @@ def test_reasoning_blocks_win_over_metadata() -> None:
         additional_kwargs={"reasoning_content": "metadata"},
     )
 
-    split = split_reasoning(message)
-
-    assert split.reasoning == "block"
+    assert reasoning_text(message) == "block"
 
 
-def test_no_reasoning() -> None:
-    split = split_reasoning(AIMessage(content="plain answer"))
+def test_inline_think_tags_move_out_of_the_answer() -> None:
+    message = AIMessage(content="<think>hmm</think>answer")
 
-    assert split.reasoning == ""
-    assert split.visible == "plain answer"
-    assert not split.has_reasoning
+    assert reasoning_text(message) == "hmm"
+    assert answer_text(message) == "answer"
+
+
+def test_plain_answer_has_no_reasoning() -> None:
+    message = AIMessage(content="plain answer")
+
+    assert reasoning_text(message) == ""
+    assert answer_text(message) == "plain answer"

@@ -380,16 +380,17 @@ class ChatModelProvider:
 
 def extract_token_usage(message: BaseMessage) -> TokenUsage:
     """Read prompt/completion token counts from a LangChain message."""
-    metadata = message.response_metadata if isinstance(message.response_metadata, dict) else {}
-    prompt = metadata.get("prompt_eval_count")
-    completion = metadata.get("eval_count")
-
+    prompt: int | None = None
+    completion: int | None = None
     usage = getattr(message, "usage_metadata", None)
     if isinstance(usage, dict):
-        if not isinstance(prompt, int):
-            prompt = usage.get("input_tokens")
-        if not isinstance(completion, int):
-            completion = usage.get("output_tokens")
+        prompt = usage.get("input_tokens")
+        completion = usage.get("output_tokens")
+    metadata = message.response_metadata if isinstance(message.response_metadata, dict) else {}
+    if not isinstance(prompt, int):
+        prompt = metadata.get("prompt_eval_count")
+    if not isinstance(completion, int):
+        completion = metadata.get("eval_count")
 
     return TokenUsage(
         prompt_tokens=prompt if isinstance(prompt, int) and prompt >= 0 else 0,

@@ -42,10 +42,9 @@ src/sopel_ai/
   sessions/
     manager.py           ownership, sharing, active session
   harness/
-    graph.py             LangGraph StateGraph
+    graph.py             LangChain create_agent loop + middleware
     state.py
     prompts.py
-    summarize.py         context compaction
     models.py            Ollama catalog + ChatOllama factory
     embeddings.py        local (model2vec) and Ollama embedding backends
     reasoning.py         reasoning and token extraction

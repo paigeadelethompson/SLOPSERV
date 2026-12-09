@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
+from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
 from sopel_ai.config import Settings
 from sopel_ai.db.repositories import MessageRepository, SessionRepository
+from sopel_ai.harness.graph import build_agent, extract_summary
 from sopel_ai.harness.models import (
     ChatModelProvider,
     OllamaError,
@@ -22,11 +25,10 @@ from sopel_ai.harness.models import (
     resolve_context_length,
 )
 from sopel_ai.harness.prompts import build_system_prompt
-from sopel_ai.harness.reasoning import split_reasoning
+from sopel_ai.harness.reasoning import answer_text, reasoning_text
 from sopel_ai.harness.runner import TurnRequest, TurnStatus
 from sopel_ai.harness.state import AgentState
 from sopel_ai.harness.streaming import AgentStream
-from sopel_ai.harness.summarize import estimate_tokens
 from sopel_ai.logging import get_plugin_logger, log_event
 from sopel_ai.rendering.irc import IrcStyle
 from sopel_ai.rendering.markdown import render_markdown, render_plain
@@ -66,21 +68,21 @@ class AgentExecutor:
 
     def __init__(
         self,
-        graph: CompiledStateGraph[AgentState, Any, AgentState, AgentState],
         *,
         settings: Settings,
         models: ChatModelProvider,
         catalog: OllamaModelCatalog,
         sessions: SessionRepository,
         messages: MessageRepository,
+        checkpointer: BaseCheckpointSaver[str],
         tools: Sequence[BaseTool] = (),
     ) -> None:
-        self._graph = graph
         self._settings = settings
         self._models = models
         self._catalog = catalog
         self._sessions = sessions
         self._messages = messages
+        self._checkpointer = checkpointer
         self._tools = list(tools)
 
     def __call__(
@@ -101,6 +103,25 @@ class AgentExecutor:
 
         context_limit = resolve_context_length(self._settings, info)
         tools_enabled = info.tool_support is not False and bool(self._tools)
+        try:
+            model = self._models.get(request.model)
+        except (OllamaError, LookupError) as exc:
+            request.output.say(f"Model unavailable: {exc}")
+            return
+        agent = build_agent(
+            model=model,
+            tools=self._tools if tools_enabled else [],
+            settings=self._settings,
+            checkpointer=self._checkpointer,
+            system_prompt=build_system_prompt(
+                self._settings,
+                nick=request.nick,
+                model=request.model,
+                tools_enabled=tools_enabled,
+            ),
+            context_limit=context_limit,
+            on_complete=self._persist_turn(request.session_id),
+        )
         log_event(
             LOGGER,
             "turn_start",
@@ -128,8 +149,6 @@ class AgentExecutor:
             },
         }
 
-        before = self._graph.get_state(config)
-        before_count = len(before.values.get("messages", [])) if before.values else 0
         user_text = (
             request.text
             if session.owner_nick == request.nick
@@ -140,8 +159,10 @@ class AgentExecutor:
             "user",
             request.text,
             author_nick=request.nick,
-            token_count=estimate_tokens(request.text),
+            token_count=count_tokens_approximately([request.text]),
         )
+        if not session.title:
+            self._sessions.set_title(request.session_id, user_text.strip()[:80])
 
         agent_stream = AgentStream(
             request.output,
@@ -155,29 +176,12 @@ class AgentExecutor:
             status=status,
             line_length=request.line_length,
         )
-        input_state: AgentState = {
-            "messages": [HumanMessage(content=user_text)],
-            "session_id": request.session_id,
-            "network": request.network,
-            "channel": request.channel,
-            "nick": request.nick,
-            "model": request.model,
-            "turn_id": status.turn_id,
-            "system_prompt": build_system_prompt(
-                self._settings,
-                nick=request.nick,
-                model=request.model,
-                tools_enabled=tools_enabled,
-            ),
-            "context_limit": context_limit,
-            "context_tokens": session.context_tokens,
-            "tools_enabled": tools_enabled,
-        }
+        input_state: AgentState = {"messages": [HumanMessage(content=user_text)]}
         stream_modes: list[Literal["messages", "updates"]] = [
             "messages",
             "updates",
         ]
-        events = self._graph.stream(
+        events = agent.stream(
             input_state,
             config=config,
             stream_mode=stream_modes,
@@ -198,21 +202,22 @@ class AgentExecutor:
                 close()
 
         if cancel.is_set():
-            self._repair_tool_calls(config)
+            self._repair_tool_calls(agent, config)
             return
 
-        final_state = self._graph.get_state(config)
+        final_state = agent.get_state(config)
         messages = final_state.values.get("messages", []) if final_state.values else []
-        final = self._last_answer(messages[before_count:])
+        final = self._last_answer(messages)
         if final is None:
             return
 
-        split = split_reasoning(final)
-        if split.visible:
-            for line in render_markdown(split.visible, line_length=request.line_length):
+        reasoning = reasoning_text(final)
+        answer = answer_text(final)
+        if answer:
+            for line in render_markdown(answer, line_length=request.line_length):
                 request.output.say(line)
         usage = extract_token_usage(final)
-        if split.visible:
+        if answer:
             status_line = format_turn_status(
                 model=request.model,
                 elapsed=max(0.0, time.monotonic() - status.started_at),
@@ -226,16 +231,11 @@ class AgentExecutor:
                 style=IrcStyle(fg=14),
             ):
                 request.output.say(line)
-        if usage.prompt_tokens or usage.completion_tokens:
-            self._sessions.set_context_tokens(
-                request.session_id,
-                usage.prompt_tokens + usage.completion_tokens,
-            )
         self._messages.append(
             request.session_id,
             "assistant",
-            split.visible,
-            reasoning=split.reasoning or None,
+            answer,
+            reasoning=reasoning or None,
             token_count=usage.completion_tokens,
         )
         log_event(
@@ -247,6 +247,29 @@ class AgentExecutor:
             completion_tokens=usage.completion_tokens,
         )
 
+    def _persist_turn(self, session_id: str) -> Callable[[list[AnyMessage]], None]:
+        """Return the middleware hook that records the finished turn."""
+
+        def persist(messages: list[AnyMessage]) -> None:
+            summary = extract_summary(messages)
+            if summary is not None:
+                self._sessions.set_summary(
+                    session_id,
+                    summary,
+                    count_tokens_approximately([summary]),
+                )
+            final = self._last_answer(messages)
+            if final is None:
+                return
+            usage = extract_token_usage(final)
+            if usage.prompt_tokens or usage.completion_tokens:
+                self._sessions.set_context_tokens(
+                    session_id,
+                    usage.prompt_tokens + usage.completion_tokens,
+                )
+
+        return persist
+
     @staticmethod
     def _last_answer(messages: list[Any]) -> AIMessage | None:
         for message in reversed(messages):
@@ -254,8 +277,12 @@ class AgentExecutor:
                 return message
         return None
 
-    def _repair_tool_calls(self, config: RunnableConfig) -> None:
-        snapshot = self._graph.get_state(config)
+    def _repair_tool_calls(
+        self,
+        agent: CompiledStateGraph[AgentState, Any, AgentState, AgentState],
+        config: RunnableConfig,
+    ) -> None:
+        snapshot = agent.get_state(config)
         messages = snapshot.values.get("messages", []) if snapshot.values else []
         tool_ids = {
             message.tool_call_id for message in messages if isinstance(message, ToolMessage)
@@ -269,7 +296,7 @@ class AgentExecutor:
         pending = [call for call in last_ai.tool_calls if call.get("id") not in tool_ids]
         if not pending:
             return
-        self._graph.update_state(
+        agent.update_state(
             config,
             {
                 "messages": [

@@ -1,171 +1,133 @@
-"""The LangGraph agent loop."""
+"""The LangGraph agent loop, built on LangChain's ``create_agent``."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-from typing import Any, Literal
+from collections.abc import Callable, Sequence
+from typing import Any
 
-from langchain_core.messages import (
-    AIMessage,
-    AnyMessage,
-    HumanMessage,
-    SystemMessage,
-)
+from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware, SummarizationMiddleware
+from langchain.agents.middleware.summarization import DEFAULT_SUMMARY_PROMPT
+from langchain.agents.middleware.types import ToolCallRequest
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, ToolException
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.prebuilt import ToolNode
+from langgraph.runtime import Runtime
+from langgraph.types import Command
 
 from sopel_ai.config import Settings
-from sopel_ai.db.repositories import SessionRepository
-from sopel_ai.harness.models import ChatModelProvider, extract_token_usage
-from sopel_ai.harness.retry import invoke_with_retry
 from sopel_ai.harness.state import AgentState
-from sopel_ai.harness.summarize import (
-    estimate_messages_tokens,
-    estimate_tokens,
-    message_text,
-    summarize_context,
-)
+
+SUMMARY_PREFIX = "Here is a summary of the conversation to date:"
+SUMMARY_SOURCE = "summarization"
 
 
-@dataclass(frozen=True)
-class GraphDependencies:
-    """Services used by graph nodes."""
+class ToolErrorMiddleware(AgentMiddleware):
+    """Turn tool exceptions into error ToolMessages so the model can recover."""
 
-    settings: Settings
-    models: ChatModelProvider
-    sessions: SessionRepository
-    tools: Sequence[BaseTool] = ()
-
-
-def _context_messages(state: AgentState, settings: Settings) -> list[AnyMessage]:
-    messages = list(state.get("messages", []))
-    summary = state.get("summary", "")
-    system_prompt = state.get("system_prompt", "")
-
-    if summary:
-        messages = messages[-settings.summary_keep_messages :]
-        system_prompt = f"{system_prompt}\n\nRunning summary:\n{summary}"
-
-    limit = max(256, state.get("context_limit", 8192))
-    while messages and estimate_messages_tokens(messages, extra=system_prompt) > limit:
-        messages = messages[1:]
-
-    result: list[AnyMessage] = []
-    if system_prompt:
-        result.append(SystemMessage(content=system_prompt))
-    result.extend(messages)
-    return result
-
-
-def build_graph(
-    dependencies: GraphDependencies,
-    checkpointer: BaseCheckpointSaver[str],
-) -> CompiledStateGraph[AgentState, Any, AgentState, AgentState]:
-    """Compile the agent graph."""
-    settings = dependencies.settings
-    tools = list(dependencies.tools)
-
-    def prepare(state: AgentState) -> AgentState:
-        session = dependencies.sessions.get(state["session_id"])
-        summary = session.summary if session is not None else state.get("summary", "")
-        context_limit = state.get("context_limit") or 8192
-        estimated = estimate_messages_tokens(
-            state.get("messages", []),
-            extra=f"{state.get('system_prompt', '')}{summary}",
-        )
-        threshold = int(context_limit * settings.auto_summary_threshold)
-        needs_compaction = (
-            estimated > threshold
-            and len(state.get("messages", [])) > settings.summary_keep_messages + 1
-        )
-        return {"summary": summary, "needs_compaction": needs_compaction}
-
-    def compact(state: AgentState) -> AgentState:
-        messages = list(state.get("messages", []))
-        keep = settings.summary_keep_messages
-        older = messages[:-keep] if len(messages) > keep else []
-        if not older:
-            return {"needs_compaction": False}
-
-        model = dependencies.models.get(state["model"])
-        summary = summarize_context(
-            model,
-            state.get("summary", ""),
-            older,
-            target_tokens=settings.summary_target_tokens,
-        )
-        dependencies.sessions.set_summary(state["session_id"], summary, estimate_tokens(summary))
-        return {"summary": summary, "needs_compaction": False}
-
-    def agent(state: AgentState) -> AgentState:
-        model = dependencies.models.get(state["model"])
-        runnable = model.bind_tools(tools) if state.get("tools_enabled") and tools else model
-        response = invoke_with_retry(runnable, _context_messages(state, settings))
-        return {"messages": [response]}
-
-    def finalize(state: AgentState) -> AgentState:
-        session_id = state["session_id"]
-        session = dependencies.sessions.get(session_id)
-        messages = list(state.get("messages", []))
-
-        if session is not None and not session.title:
-            first_user = next(
-                (message for message in messages if isinstance(message, HumanMessage)),
-                None,
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
+    ) -> ToolMessage | Command[Any]:
+        try:
+            return handler(request)
+        except ToolException as exc:
+            return ToolMessage(
+                content=str(exc),
+                tool_call_id=str(request.tool_call["id"]),
+                name=str(request.tool_call["name"]),
+                status="error",
             )
-            if first_user is not None:
-                dependencies.sessions.set_title(session_id, message_text(first_user).strip()[:80])
 
-        last_ai = next(
-            (message for message in reversed(messages) if isinstance(message, AIMessage)),
-            None,
-        )
-        if last_ai is not None:
-            usage = extract_token_usage(last_ai)
-            if usage.prompt_tokens or usage.completion_tokens:
-                dependencies.sessions.set_context_tokens(
-                    session_id,
-                    usage.prompt_tokens + usage.completion_tokens,
-                )
-        return {}
 
-    def route_after_prepare(state: AgentState) -> Literal["compact", "agent"]:
-        return "compact" if state.get("needs_compaction") else "agent"
+class TurnCompleteMiddleware(AgentMiddleware):
+    """Hand the finished message list to the executor's persistence hook."""
 
-    def route_after_agent(state: AgentState) -> Literal["tools", "finalize"]:
-        messages = state.get("messages", [])
-        last = messages[-1] if messages else None
-        if isinstance(last, AIMessage) and last.tool_calls and tools:
-            return "tools"
-        return "finalize"
+    def __init__(self, on_complete: Callable[[list[AnyMessage]], None]) -> None:
+        super().__init__()
+        self._on_complete = on_complete
 
-    builder: StateGraph[AgentState] = StateGraph(AgentState)
-    builder.add_node("prepare", prepare)
-    builder.add_node("compact", compact)
-    builder.add_node("agent", agent)
-    builder.add_node("finalize", finalize)
-    builder.add_edge(START, "prepare")
-    builder.add_conditional_edges(
-        "prepare",
-        route_after_prepare,
-        {"compact": "compact", "agent": "agent"},
+    def after_agent(self, state: AgentState, runtime: Runtime[Any]) -> None:
+        del runtime
+        self._on_complete(list(state.get("messages", [])))
+
+
+def summary_prompt(settings: Settings) -> str:
+    """Return the framework summary prompt with the configured size target."""
+    return (
+        DEFAULT_SUMMARY_PROMPT.rstrip()
+        + f"\n\nKeep the extracted context under {settings.summary_target_tokens} tokens."
     )
-    builder.add_edge("compact", "agent")
 
-    if tools:
-        builder.add_node("tools", ToolNode(tools, handle_tool_errors=(ToolException,)))
-        builder.add_edge("tools", "agent")
-        builder.add_conditional_edges(
-            "agent",
-            route_after_agent,
-            {"tools": "tools", "finalize": "finalize"},
-        )
-    else:
-        builder.add_edge("agent", "finalize")
 
-    builder.add_edge("finalize", END)
-    return builder.compile(checkpointer=checkpointer)
+def make_summarizer(
+    model: BaseChatModel,
+    settings: Settings,
+    *,
+    trigger_tokens: int,
+) -> SummarizationMiddleware:
+    """Build the framework summarizer for one turn's model and context size."""
+    return SummarizationMiddleware(
+        model=model,
+        trigger=("tokens", max(1, trigger_tokens)),
+        keep=("messages", settings.summary_keep_messages),
+        summary_prompt=summary_prompt(settings),
+    )
+
+
+def build_agent(
+    *,
+    model: BaseChatModel,
+    tools: Sequence[BaseTool],
+    settings: Settings,
+    checkpointer: BaseCheckpointSaver[str],
+    system_prompt: str,
+    context_limit: int,
+    on_complete: Callable[[list[AnyMessage]], None] | None = None,
+) -> CompiledStateGraph[AgentState, Any, AgentState, AgentState]:
+    """Compile the agent loop for one turn."""
+    middleware: list[AgentMiddleware[Any, Any]] = [
+        make_summarizer(
+            model,
+            settings,
+            trigger_tokens=int(context_limit * settings.auto_summary_threshold),
+        ),
+        ToolErrorMiddleware(),
+    ]
+    if on_complete is not None:
+        middleware.append(TurnCompleteMiddleware(on_complete))
+    return create_agent(  # type: ignore[return-value]
+        model=model,
+        tools=list(tools),
+        system_prompt=system_prompt,
+        middleware=middleware,
+        state_schema=AgentState,
+        checkpointer=checkpointer,
+    )
+
+
+def extract_summary(messages: Sequence[AnyMessage]) -> str | None:
+    """Return the latest middleware-generated summary, if any."""
+    for message in reversed(messages):
+        if (
+            isinstance(message, HumanMessage)
+            and message.additional_kwargs.get("lc_source") == SUMMARY_SOURCE
+        ):
+            return message.text.removeprefix(SUMMARY_PREFIX).strip()
+    return None
+
+
+def summarize_history(
+    model: BaseChatModel,
+    messages: Sequence[AnyMessage],
+    settings: Settings,
+) -> str | None:
+    """Summarize a history on demand through the same middleware."""
+    middleware = make_summarizer(model, settings, trigger_tokens=1)
+    update = middleware.before_model({"messages": list(messages)}, Runtime(context=None))
+    if not update:
+        return None
+    return extract_summary(update["messages"])

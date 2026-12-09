@@ -25,13 +25,6 @@ You are a sharp, pragmatic collaborator. Your goal is to give clear, accurate, a
 - Match the user's tone and level of depth—keep simple questions brief and break complex problems down logically.
 """
 
-SUMMARY_SYSTEM_PROMPT = """\
-You maintain a running summary of an AI chat session. Merge the existing summary
-with the new messages and return only the updated summary. Preserve exact names,
-paths, commands, decisions, and unresolved questions. Drop small talk.
-Use these headings: Goal, Decisions, Facts, Code/Sandbox state, Open tasks.
-"""
-
 
 def build_system_prompt(
     settings: Settings,
@@ -59,35 +52,3 @@ def build_system_prompt(
         else "No tools are available for this turn."
     )
     return f"{rendered.strip()}\n\nModel: {model}\n{tool_note}"
-
-
-def build_summary_prompt(
-    existing_summary: str,
-    transcript: str,
-    *,
-    target_tokens: int,
-) -> str:
-    """Build a prompt for one summarization pass."""
-    summary = existing_summary.strip() or "(none yet)"
-    return f"""\
-Existing summary:
-{summary}
-
-New messages:
-{transcript}
-
-Update the running summary. Target at most {target_tokens} tokens.
-Return only the summary text.
-"""
-
-
-def build_combine_summary_prompt(partials: list[str], *, target_tokens: int) -> str:
-    """Build a prompt that merges summaries from chunked passes."""
-    joined = "\n\n---\n\n".join(part.strip() for part in partials if part.strip())
-    return f"""\
-Merge these partial summaries into one running summary. Remove duplication,
-keep concrete facts and open tasks, and target at most {target_tokens} tokens.
-Return only the summary text.
-
-{joined}
-"""
